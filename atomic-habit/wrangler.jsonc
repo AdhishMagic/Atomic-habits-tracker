@@ -1,0 +1,16 @@
+{
+  "name": "atomic-habit-tracker",
+  "main": "worker/cloudflare.js",
+  "compatibility_date": "2026-12-30",
+  "workers_dev": true,
+  "preview_urls": false,
+  "keep_vars": true,
+  "d1_databases": [
+    {
+      "binding": "DB",
+      "database_name": "atomic-habit-tracker",
+      "migrations_dir": "drizzle",
+      "database_id": "a29fc812-99c0-43ca-9a6b-653264bfa159"
+    }
+  ]
+}

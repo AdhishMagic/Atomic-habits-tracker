@@ -8,10 +8,17 @@
     "dev": "node scripts/dev.mjs",
     "test": "node scripts/test.mjs",
     "local": "node scripts/local.mjs",
-    "test:all": "node scripts/test.mjs && node scripts/test-calls.mjs && node scripts/test-theme.mjs && node scripts/test-repair.mjs && node scripts/test-mobile.mjs"
+    "test:all": "node scripts/test.mjs && node scripts/test-calls.mjs && node scripts/test-theme.mjs && node scripts/test-repair.mjs && node scripts/test-mobile.mjs && node scripts/test-cloudflare.mjs",
+    "test:cloudflare": "node scripts/test-cloudflare.mjs",
+    "cf:migrate": "wrangler d1 migrations apply DB --remote",
+    "cf:deploy": "wrangler d1 migrations apply DB --remote && wrangler deploy",
+    "cf:dev": "wrangler dev"
   },
   "version": "1.5.2",
   "engines": {
     "node": ">=24"
+  },
+  "devDependencies": {
+    "wrangler": "4.177.0"
   }
 }
