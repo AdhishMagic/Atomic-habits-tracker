@@ -21,38 +21,32 @@ database automatically. Verify the bound database in the Worker dashboard and
 commit its actual ID immediately; do not accidentally create a new database on
 future pushes. No personal data is copied from the old workspace.
 
-## 3. Connect GitHub (automatic deployment)
-- Cloudflare Dashboard → Workers & Pages → Create application → Import a Git repository.
-- Authorize **only this repository** in the Cloudflare Workers & Pages GitHub app.
-- Select `AdhishMagic/Atomic-habits-tracker`, production branch `main`.
-- Worker name: `atomic-habit-tracker` (must match `wrangler.jsonc`).
-- Root directory: `atomic-habit`.
-- Build command: `npm run test:cloudflare`.
-- Deploy command: `npm run cf:deploy` (applies all pending D1 migrations and then deploys the Worker, using the migration tracking table).
-- Disable preview deployments until you deliberately create an isolated preview
-  database. Do not run production database migrations from preview branches.
+## 3. Automatic deployment already connected
+The repository has a GitHub Actions workflow at `.github/workflows/cloudflare.yml`.
+Push to `main` and it runs the standalone security tests, applies new D1
+migrations, and deploys the existing Worker. The encrypted GitHub Actions secret
+`CLOUDFLARE_API_TOKEN` is configured; do not commit or expose it. Do not connect
+a second Cloudflare native build pipeline. The CI token is due to expire on
+December 30, 2027.
 
-If the D1 database was provisioned manually and pinned, you can run
-`npm run cf:migrate` before deployment for future additive migrations.
+## 4. One private email/password account
+Keep the previously generated 43-character `TRACKER_ACCESS_KEY` stored as a
+Cloudflare secret. It is now a recovery credential and session-signing/pepper
+secret, not the daily login password. If it must be replaced, sign in to Wrangler
+on your own machine and upload a cryptographically random new key; then use
+the account setup page again.
 
-## 4. Owner-only login setup
-The standalone Worker refuses to serve the private app until its access key is
-configured. On your own computer, generate a random login key:
-
-    node -e "console.log(require('crypto').randomBytes(32).toString('base64url'))"
-
-Save it in your own password manager; do not commit it or send it in chat.
-In Cloudflare Dashboard → Workers & Pages → atomic-habit-tracker →
-Settings → Variables and Secrets, add a **Secret** named `TRACKER_ACCESS_KEY`
-and paste your generated key. Save/deploy the Worker. This is an application
-login credential, not an AI or external API key. Changing it invalidates existing
-sessions but does not delete tasks. The login uses host-bound HMAC-signed
-seven-day sessions with Secure, HttpOnly, SameSite=Strict cookies; sign out is
-available in Settings. Only the one owner workspace is accessible.
-
-The initial Worker is intentionally locked until this secret is present.
-Do not set up Cloudflare Access or R2 subscriptions unless you explicitly want
-those separate services and understand billing.
+Visit https://atomic-habit-tracker.balaadhish-cbe.workers.dev/ once and choose
+your email and a unique strong password (12–128 characters). Enter your
+previously saved recovery key only for first-time setup or password reset.
+The owner row is stored in the existing D1 database with a salted, server-peppered
+PBKDF2 verifier. No public account registration exists. The email identifies
+one private local account, not a verified email provider. The existing task owner
+ID stays the same. Resetting credentials revokes prior sessions; task data is
+unchanged. Do not share your password or recovery key in chat. The password is
+never persisted in plaintext. Session cookies are secure, host-only, HTTP-only,
+and expire after seven days. Login forms use same-origin policy and a host-only
+CSRF token for compatible browsers and WebViews; repeated attempts are limited.
 
 ## 5. Verify before switching devices
 - Visit the actual `workers.dev` address reported by Cloudflare. Confirm it
@@ -66,10 +60,10 @@ those separate services and understand billing.
   unexpired session persistence.
 
 ## Native installers and reminders
-The existing Android and Windows binaries point to the original private site.
-The new web app hides old download controls so no outdated binary is offered.
-Build new native binaries with the new verified hostname in Android
-MainActivity.java (SITE and HOST) and Windows main.go (site URL). Keep the same
+The old Android and Windows binaries point to the original private site.
+The v1.6 Android and updated Windows sources now target the Cloudflare hostname
+and open the same account setup/login form by default. The web app hides old
+download controls so no outdated binary is offered. Keep the same
 original Android signing key if upgrading an existing APK; never commit it.
 New installer hosting is a separate release step (R2 billing may be required).
 The original Dot reminder connector/schedules still read the original site, not

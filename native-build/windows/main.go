@@ -11,7 +11,7 @@ import (
  webview2 "github.com/jchv/go-webview2"
 )
 
-const site = "https://atomic-habit-personal-tracker.humblecrown128.chatgpt.site"
+const site = "https://atomic-habit-tracker.balaadhish-cbe.workers.dev"
 func alert(title, content string) {
  u := syscall.NewLazyDLL("user32.dll").NewProc("MessageBoxW")
  t, _ := syscall.UTF16PtrFromString(title)

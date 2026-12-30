@@ -12,3 +12,11 @@ node_modules/
 .local-data/
 dist/
 native-build/android/out/
+
+# Native build outputs; distribute signed binaries separately.
+native-build/android/out-local/
+native-build/deliver/*.apk
+native-build/deliver/*.idsig
+native-build/deliver/*.exe
+native-build/deliver/*.zip
+native-build/setup/AtomicHabit.exe

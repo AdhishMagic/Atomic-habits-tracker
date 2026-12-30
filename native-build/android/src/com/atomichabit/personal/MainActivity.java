@@ -22,13 +22,13 @@ import java.util.UUID;
 import org.json.JSONObject;
 
 public class MainActivity extends Activity {
- private static final String SITE="https://atomic-habit-personal-tracker.humblecrown128.chatgpt.site";
- private static final String HOST="atomic-habit-personal-tracker.humblecrown128.chatgpt.site";
+ private static final String SITE="https://atomic-habit-tracker.balaadhish-cbe.workers.dev";
+ private static final String HOST="atomic-habit-tracker.balaadhish-cbe.workers.dev";
  private static final int FILE=101,SPEECH=102,SAVE=103,MIC=104,NOTIFY=105;
  private WebView web;private LinearLayout fallbackBar;private ProgressBar progress;private ValueCallback<Uri[]> fileChoice;private PermissionRequest pendingMic;
  private WebMessagePort callPort;private TextToSpeech tts;private boolean ttsReady=false;private SpeechRecognizer callRecognizer;private int callListenId=-1;private static final int CALL_NOTIFY=106,CALL_MIC=107;private String pendingSpeech;private byte[] pendingDownload;private int pendingTimerMinutes=0;private TextView title;
  private boolean trackerUrl(String url){try{Uri u=Uri.parse(url);return "https".equalsIgnoreCase(u.getScheme())&&HOST.equalsIgnoreCase(u.getHost())&&(u.getPort()==-1||u.getPort()==443);}catch(Exception e){return false;}}
- private boolean allowed(String raw){try{Uri u=Uri.parse(raw);String h=u.getHost();return "https".equalsIgnoreCase(u.getScheme())&&h!=null&&(u.getPort()==-1||u.getPort()==443)&&(h.equalsIgnoreCase(HOST)||h.equals("chatgpt.com")||h.endsWith(".chatgpt.com")||h.equals("openai.com")||h.endsWith(".openai.com"));}catch(Exception e){return false;}}
+ private boolean allowed(String raw){try{Uri u=Uri.parse(raw);String h=u.getHost();return "https".equalsIgnoreCase(u.getScheme())&&h!=null&&(u.getPort()==-1||u.getPort()==443)&&h.equalsIgnoreCase(HOST);}catch(Exception e){return false;}}
  private void say(String text){Toast.makeText(this,text,Toast.LENGTH_LONG).show();}
  private void external(String url){try{Uri u=Uri.parse(url);if(!"https".equalsIgnoreCase(u.getScheme())){say("Only secure HTTPS links are allowed.");return;}startActivity(new Intent(Intent.ACTION_VIEW,u));}catch(Exception e){say("No browser is available.");}}
  private Button button(String label,Runnable action){Button b=new Button(this);b.setText(label);b.setTextSize(12);b.setAllCaps(false);b.setMinHeight(44);b.setOnClickListener(v->action.run());return b;}
