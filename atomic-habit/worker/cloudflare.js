@@ -64,8 +64,9 @@ export default {async fetch(req,env){
  const url=new URL(req.url),path=url.pathname;
  if(req.method==='GET'&&assets.has(path))return tracker.fetch(req,env);
  // Fail closed until the owner installs a canonical randomly generated secret.
- const secret=env.TRACKER_ACCESS_KEY||'';
- if(!keyPattern.test(secret)||b64(unb64(secret))!==secret)return response('Private tracker setup required. Configure TRACKER_ACCESS_KEY in Cloudflare Worker secrets.',503);
+ const secret=typeof env.TRACKER_ACCESS_KEY==='string'?env.TRACKER_ACCESS_KEY.trim():'';
+ if(!secret)return response('Private tracker setup required. Owner access key is not configured.',503);
+ if(!keyPattern.test(secret)||b64(unb64(secret))!==secret)return response('Private tracker setup required. Owner access key format is invalid.',503);
  if(url.protocol!=='https:')return response('HTTPS required.',403);
  if(path==='/login'){
   if(req.method==='GET')return loginPage(nextPath(url.searchParams.get('next'),url.origin));
