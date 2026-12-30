@@ -69,3 +69,8 @@ This archive contains source code, graphics, third-party library source/licensin
 
 ### Mobile compatibility (v1.5.2)
 The normal mobile layout automatically avoids full-window decorative compositing and continuous hidden animations while retaining the Spider-Man theme. If a device still has rendering trouble, open the existing private website with `?mobile-safe=1`. This keeps account access and task data unchanged. For local development, `npm run dev` also provides `/__mobile-preview` for testing 393px and 360px viewports using an isolated database.
+
+## Independent hosting on Cloudflare
+See [CLOUDFLARE_DEPLOYMENT.md](CLOUDFLARE_DEPLOYMENT.md) for Workers Free,
+D1, private owner login and GitHub automatic deployment. The original local
+runner is unchanged. No credentials or personal task records belong in Git.

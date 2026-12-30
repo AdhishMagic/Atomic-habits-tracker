@@ -1,0 +1,14 @@
+.env*
+.dev.vars*
+*.sqlite*
+*.jks
+*.keystore
+*.p12
+*.pem
+*.key
+.wrangler/
+.cloudflare/
+node_modules/
+.local-data/
+dist/
+native-build/android/out/
