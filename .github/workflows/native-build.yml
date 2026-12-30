@@ -30,11 +30,10 @@ jobs:
         with:
           distribution: temurin
           java-version: '17'
-      - name: Install Android build tools
-        run: sdkmanager 'platforms;android-35' 'build-tools;35.0.1'
+      - uses: android-actions/setup-android@v3
+        with:
+          packages: 'platforms;android-35 build-tools;35.0.1'
       - name: Compile APK
-        env:
-          ANDROID_SDK_ROOT: ${{ env.ANDROID_HOME }}
         run: |
           curl -fsSL https://repo.maven.apache.org/maven2/org/eclipse/jdt/ecj/3.39.0/ecj-3.39.0.jar -o "$RUNNER_TEMP/ecj.jar"
           export ECJ_JAR="$RUNNER_TEMP/ecj.jar"
