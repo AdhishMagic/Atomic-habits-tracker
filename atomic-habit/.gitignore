@@ -1,0 +1,7 @@
+dist/
+site.tar.gz
+
+.local-data/
+*.sqlite*
+node_modules/
+.env*

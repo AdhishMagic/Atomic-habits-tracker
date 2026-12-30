@@ -1,0 +1,6 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 600 220">
+ <defs><linearGradient id="b" x1="0" x2="0" y1="0" y2="1"><stop stop-color="#284a7e"/><stop offset="1" stop-color="#101c38"/></linearGradient></defs>
+ <g fill="url(#b)" stroke="#668bc2" stroke-opacity=".22" stroke-width="1"><path d="M0 220V115h39v105M34 220V86h60v134M86 220V145h35V49h49v171M170 220V119h43V88h64v132M268 220V60h23V43h14V20h4v23h16v17h23v160M349 220V133h39V94h52v126M433 220V57h74v163M508 220V124h45V78h47v142"/></g>
+ <g fill="#b7d0f0" opacity=".32"><path d="M46 98h7v9h-7zM65 98h7v9h-7zM46 116h7v9h-7zM65 135h7v9h-7zM132 66h8v10h-8zM148 88h8v10h-8zM132 110h8v10h-8zM148 130h8v10h-8zM227 101h7v9h-7zM245 101h7v9h-7zM227 126h7v9h-7zM245 144h7v9h-7zM280 75h7v9h-7zM297 75h7v9h-7zM314 75h7v9h-7zM280 98h7v9h-7zM314 122h7v9h-7zM297 147h7v9h-7zM314 147h7v9h-7zM405 107h7v9h-7zM421 107h7v9h-7zM405 132h7v9h-7zM448 71h9v10h-9zM469 71h9v10h-9zM489 71h9v10h-9zM448 95h9v10h-9zM489 118h9v10h-9zM469 140h9v10h-9zM571 91h7v9h-7zM588 111h7v9h-7zM571 132h7v9h-7z"/></g>
+ <path d="M0 219H600" stroke="#dc3458" stroke-opacity=".65" stroke-width="3"/>
+</svg>

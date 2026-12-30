@@ -1,0 +1,3 @@
+<resources>
+ <string name="detox_description">Optional personal focus mode. Uses only foreground app package names to return home when a user-selected focus schedule is active. Never reads screen content, records app usage, or sends app information online. Stop at any time from Atomic Habit or Android Accessibility settings.</string>
+</resources>

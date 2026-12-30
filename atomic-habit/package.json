@@ -1,0 +1,17 @@
+{
+  "name": "atomic-habit-personal-tracker",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "build": "node scripts/build.mjs",
+    "validate": "node scripts/validate-artifact.mjs",
+    "dev": "node scripts/dev.mjs",
+    "test": "node scripts/test.mjs",
+    "local": "node scripts/local.mjs",
+    "test:all": "node scripts/test.mjs && node scripts/test-calls.mjs && node scripts/test-theme.mjs && node scripts/test-repair.mjs && node scripts/test-mobile.mjs"
+  },
+  "version": "1.5.2",
+  "engines": {
+    "node": ">=24"
+  }
+}

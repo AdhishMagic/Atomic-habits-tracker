@@ -1,0 +1,10 @@
+import assert from 'node:assert/strict';
+import worker from '../worker/index.js';
+const origin='https://example.com', headers={'oai-authenticated-user-id':'test'};
+const read=async(path,h=headers)=>await worker.fetch(new Request(origin+path,{headers:h}),{});
+const repair=await read('/repair?auto=1');assert.equal(repair.status,200);assert.equal(repair.headers.get('Cache-Control'),'no-store');const html=await repair.text();
+assert.match(html,/atomic-habit-public-shell-/);assert.match(html,/u.origin===location.origin/);assert.match(html,/reg.unregister/);assert.doesNotMatch(html,/localStorage.clear|sessionStorage.clear|indexedDB.deleteDatabase/);
+assert.equal((await read('/repair',{})).status,401);
+const home=await (await read('/')).text();assert.match(home,/id="retryLoad"/);assert.match(home,/href="\/repair\?auto=1"/);assert.match(home,/Connection timed out/);
+const sw=await (await read('/sw.js')).text();assert.match(sw,/atomic-habit-public-shell-v4/);assert.match(sw,/cache:'no-store'/);
+console.log('PASS: private recovery route refreshes only app shell cache, network-first updates, visible retry and bounded load timeout; no task/preferences deletion.');

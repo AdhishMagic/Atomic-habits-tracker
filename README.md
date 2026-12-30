@@ -1,261 +1,71 @@
-<p align="center">
-  <img src="./public/logo.svg" alt="Atomic Habits Tracker logo" width="520" />
-</p>
+# Atomic Habit — Personal Tracker | Web-Slinger Edition
 
-<h1 align="center">Atomic Habits Tracker</h1>
+Complete project source snapshot: web v1.5 with website recovery patch, Android v1.5, Windows v1.1.
 
-<p align="center">
-  <strong>Small habits. Consistent progress. Visible growth.</strong>
-</p>
+## Quick start on your computer
 
-<p align="center">
-  <a href="#features">Features</a>
-  ·
-  <a href="#tech-stack">Tech Stack</a>
-  ·
-  <a href="#installation">Installation</a>
-</p>
+1. Extract this ZIP. Open the **Atomic-Habit-Project** folder in VS Code.
+2. Install Node.js 24 or later (node:sqlite is used by the local development server).
+3. In the terminal:
 
-<p align="center">
-  <img alt="React" src="https://img.shields.io/badge/React-18-61DAFB?style=for-the-badge&logo=react&logoColor=111827" />
-  <img alt="TypeScript" src="https://img.shields.io/badge/TypeScript-5-3178C6?style=for-the-badge&logo=typescript&logoColor=white" />
-  <img alt="Firebase" src="https://img.shields.io/badge/Firebase-Realtime_DB-FFCA28?style=for-the-badge&logo=firebase&logoColor=111827" />
-  <img alt="Vercel" src="https://img.shields.io/badge/Deployed_on-Vercel-000000?style=for-the-badge&logo=vercel&logoColor=white" />
-</p>
-
----
-
-## 🌍 Live Website
-
-**[Habit_Tracker Check Here...](https://atomic-habits-tracker-phi.vercel.app/)**
-
----
-
-## Project Story
-
-Success is not built in a single day.
-
-It is built through thousands of tiny decisions repeated consistently.
-
-**Atomic Habits Tracker** is my digital proof that progress is measurable. Every completed habit, every streak, and every statistic represents a real commitment to becoming a better version of myself.
-
-This is not just another habit tracker. It is a transparent record of discipline, consistency, and continuous learning.
-
-## Why This Project
-
-This project was inspired by James Clear's *Atomic Habits*.
-
-Instead of keeping progress private inside an Excel sheet, I transformed it into a cloud-synced web application that anyone can view. Visitors can watch my learning journey in real time.
-
-Every streak reflects consistency. Every chart reflects effort. Every completed task is evidence of growth.
-
-## Features
-
-<p>
-  <img alt="Cloud Sync" src="https://img.shields.io/badge/Cloud_Sync-0EA5E9?style=flat-square&logo=icloud&logoColor=white" />
-  <img alt="Firebase Realtime Database" src="https://img.shields.io/badge/Firebase_Realtime_Database-FFCA28?style=flat-square&logo=firebase&logoColor=111827" />
-  <img alt="Responsive Design" src="https://img.shields.io/badge/Responsive_Design-16A34A?style=flat-square&logo=tailwindcss&logoColor=white" />
-  <img alt="Real-Time Updates" src="https://img.shields.io/badge/Real--Time_Updates-0891B2?style=flat-square&logo=socketdotio&logoColor=white" />
-  <img alt="Dashboard" src="https://img.shields.io/badge/Dashboard-0F766E?style=flat-square&logo=googleanalytics&logoColor=white" />
-  <img alt="Habit Analytics" src="https://img.shields.io/badge/Habit_Analytics-2563EB?style=flat-square&logo=chartdotjs&logoColor=white" />
-  <img alt="Streak Tracking" src="https://img.shields.io/badge/Streak_Tracking-F97316?style=flat-square&logo=flame&logoColor=white" />
-  <img alt="Charts" src="https://img.shields.io/badge/Charts-7C3AED?style=flat-square&logo=databricks&logoColor=white" />
-  <img alt="PIN Protected Editing" src="https://img.shields.io/badge/PIN_Protected_Editing-111827?style=flat-square&logo=lock&logoColor=white" />
-  <img alt="Public Read Only" src="https://img.shields.io/badge/Public_Read_Only-64748B?style=flat-square&logo=readthedocs&logoColor=white" />
-  <img alt="Mobile Friendly" src="https://img.shields.io/badge/Mobile_Friendly-22C55E?style=flat-square&logo=android&logoColor=white" />
-</p>
-
-- Dashboard overview with completion rate, completed habits, current streak, and longest streak
-- Excel-style monthly tracker for daily habit visibility
-- Habit add, edit, delete, and PIN-protected edit mode
-- Daily notes attached to tracked dates
-- Analytics for streaks, perfect days, best months, and habit performance
-- Firebase Realtime Database cloud sync with Local Storage fallback
-- Public read-only experience for transparent progress sharing
-- Offline JSON backup export
-- Responsive layout for desktop, tablet, and mobile screens
-
-## Tech Stack
-
-| Layer | Technology |
-| --- | --- |
-| Frontend | ![React](https://img.shields.io/badge/React-18-61DAFB?logo=react&logoColor=111827) ![TypeScript](https://img.shields.io/badge/TypeScript-5-3178C6?logo=typescript&logoColor=white) |
-| Styling | ![Tailwind CSS](https://img.shields.io/badge/Tailwind_CSS-3-38BDF8?logo=tailwindcss&logoColor=white) |
-| Database | ![Firebase](https://img.shields.io/badge/Firebase-Realtime_Database-FFCA28?logo=firebase&logoColor=111827) |
-| Charts | ![Recharts](https://img.shields.io/badge/Recharts-Analytics-22C55E) |
-| Tooling | ![Vite](https://img.shields.io/badge/Vite-6-646CFF?logo=vite&logoColor=white) |
-| Deployment | ![Vercel](https://img.shields.io/badge/Vercel-Production-000000?logo=vercel&logoColor=white) |
-
-## Screenshots
-
-| Dashboard | Monthly Tracker |
-| --- | --- |
-| `public/screenshots/dashboard.png` | `public/screenshots/monthly-tracker.png` |
-
-| Statistics | Mobile View |
-| --- | --- |
-| `public/screenshots/statistics.png` | `public/screenshots/mobile.png` |
-
-| Cloud Sync |
-| --- |
-| `public/screenshots/cloud-sync.png` |
-
-## My Journey
-
-My progress is public because I believe consistency should be visible.
-
-Anyone can open this dashboard and see my learning journey. Whether I study DSA, solve LeetCode problems, work on projects, apply for jobs, or exercise, every habit leaves a trace.
-
-This tracker is not designed to impress with promises. It is designed to prove progress through action.
-
-> "Motivation gets you started. Discipline keeps you moving. Consistency changes your life."
-
-## Project Structure
-
-```text
-/
-├── public/
-│   ├── apple-touch-icon.png
-│   ├── favicon.ico
-│   ├── favicon.svg
-│   ├── logo.png
-│   ├── logo.svg
-│   ├── site.webmanifest
-│   └── screenshots/
-├── src/
-│   ├── App.tsx
-│   ├── main.tsx
-│   ├── index.css
-│   ├── components/
-│   ├── hooks/
-│   │   └── useCloudSync.ts
-│   ├── services/
-│   │   └── firebase.ts
-│   ├── utils/
-│   │   ├── constants.ts
-│   │   └── storage.ts
-│   ├── assets/
-│   ├── types.ts
-│   └── vite-env.d.ts
-├── index.html
-├── package.json
-├── tailwind.config.js
-├── vite.config.ts
-└── README.md
+```sh
+cd atomic-habit
+npm run local
 ```
 
-## Installation
+4. Open **http://127.0.0.1:3000** in Chrome/Edge. This is a new local single-user workspace, not a clone of your private cloud data. No AI API key or npm package installation is needed for the web app. The local SQLite file is saved in atomic-habit/.local-data/tracker.sqlite. Keep it private.
 
-```bash
-git clone https://github.com/AdhishMagic/Atomic-habits-tracker.git
-cd Atomic-habits-tracker
-npm install
-npm run dev
-```
+npm run dev uses an in-memory preview database for testing and resets when restarted. npm run local is persistent. Both run only for development; the local runner binds to loopback and must not be exposed on the public internet.
 
-The app runs locally at the URL printed by Vite, usually:
+## Project structure
 
-```text
-http://localhost:5173
-```
+- atomic-habit/worker/index.js — combined application, responsive dark Spider-Man UI, API, assistant, web lookup, workbook generation, PWA and private-hosted MCP server.
+- atomic-habit/drizzle/ — five ordered SQLite/D1 schema migrations.
+- atomic-habit/assets/ — theme CSS, vector illustrations, launcher icon and icon generation helpers.
+- atomic-habit/scripts/ — local runtime, build, tests and validation.
+- native-build/android/ — Android Java app, manifest/resources, native voice calls, notification alarms, focus timer, opt-in detox service and chunked Excel download bridge.
+- native-build/windows/ — Go Windows WebView2 desktop app, embedded icon resource and WebView2 library source/license.
+- native-build/setup/ — Go user-level Windows installer and uninstaller.
+- native-build/deliver/ — release filenames, SHA-256 checksums, download locations and dependency licenses.
 
-<details>
-<summary><strong>Environment Variables</strong></summary>
+## Main features
 
-Create a `.env` file from `.env.example` and add your Firebase project values:
+Tasks, projects/subtasks, start and due times, progress notes, daily check-ins, weekly reporting, device-independent private cloud sync, local conversational assistant with configurable name and tone, public reference/paper/news lookup, call-style accountability and opt-in Android detox. Excel exports have four native charts, task details, subtasks, history, projects and check-ins. Closed tasks are retained at least 365 days; an archive must be downloaded and explicitly approved before deletion. Active tasks are never automatically deleted.
 
-```bash
-VITE_FIREBASE_API_KEY=
-VITE_FIREBASE_AUTH_DOMAIN=
-VITE_FIREBASE_DATABASE_URL=
-VITE_FIREBASE_PROJECT_ID=
-VITE_FIREBASE_STORAGE_BUCKET=
-VITE_FIREBASE_MESSAGING_SENDER_ID=
-VITE_FIREBASE_APP_ID=
-VITE_APP_PIN=1812
-```
+## Build / test web
 
-`VITE_APP_PIN` is optional and defaults to `1812`.
-
-If Firebase variables are omitted, the app still runs with the Local Storage fallback.
-
-</details>
-
-<details>
-<summary><strong>Firebase Setup</strong></summary>
-
-1. Create a Firebase project.
-2. Create a Realtime Database instance.
-3. Copy the database URL into `VITE_FIREBASE_DATABASE_URL`.
-4. Add the Firebase web app config values to `.env`.
-5. Configure Realtime Database rules for your deployment needs.
-
-The app stores shared tracker data under:
-
-```text
-habitTracker/{data,habits,notes,lastUpdated}
-```
-
-Suggested starter Realtime Database rules:
-
-```json
-{
-  "rules": {
-    "habitTracker": {
-      ".read": true,
-      ".write": true
-    }
-  }
-}
-```
-
-The app's PIN gate controls editing in the UI. If you need server-enforced writes, tighten the database rules before deployment.
-
-</details>
-
-## Deployment
-
-### Vercel
-
-1. Import this repository into Vercel.
-2. Add the Firebase environment variables in **Project Settings → Environment Variables**.
-3. Use the default Vite settings:
-
-```text
-Build Command: npm run build
-Output Directory: dist
-```
-
-4. Deploy.
-
-The favicon files live in `public/`, so Vercel serves them from the site root after deployment:
-
-```text
-/favicon.ico
-/favicon.svg
-/apple-touch-icon.png
-```
-
-## Build
-
-```bash
+```sh
+cd atomic-habit
+npm run test:all
 npm run build
-npm run preview
+npm run validate
 ```
 
-## License
+The tested web build is dependency-free and generates dist/server/index.js, dist/.openai/hosting.json and migration files. To deploy as a new private ChatGPT Site, set its own project ID in the .openai/hosting.json before using the Sites deployment workflow. Do not reuse or publish the private production D1 data. The cloud route expects authenticated identity headers injected by the trusted Sites gateway: do not put it on a public server that trusts arbitrary client-provided identity headers. External news/reference services may rate-limit or fail; the assistant offers a wider-web search link rather than inventing facts.
 
-This project is licensed under the [MIT License](./LICENSE).
+## Build Android
 
-## Author
+The shipped native project has no private keystore or passwords. Install Android SDK platform 35, Build Tools 35.0.1, Java, and Eclipse compiler JAR (ECJ 3.39.0 was used for the verified APK). On Linux or WSL with a Linux Android SDK, run native-build/android/build-android.sh after setting ANDROID_SDK_ROOT and ECJ_JAR. It compiles Java, creates resources/DEX and aligns APK. To sign your own build, supply KEYSTORE and KEYSTORE_PASSWORD_FILE stored outside the project. An unsigned or differently signed APK cannot upgrade the original signed APK; keep the original install for production or build with a new application ID for development. Native notification/microphone behavior depends on actual device permissions and battery settings.
 
-**Built with dedication by Bala Adhish**
+## Build Windows
 
-- GitHub: [@AdhishMagic](https://github.com/AdhishMagic)
+Install Go (the verified release used Go 1.27.5) and Microsoft Edge WebView2 Runtime. In PowerShell from the project root run:
 
+```powershell
+powershell -ExecutionPolicy RemoteSigned -File .\native-build\Build-Windows.ps1
+```
 
----
+The script compiles the portable x64 desktop app and embeds it in a user-level installer. Go retrieves the locked dependency versions if not cached. Windows personal builds are unsigned.
 
-<p align="center">
-  <strong>Atomic Habits Tracker</strong> turns private discipline into visible progress.
-</p>
+The native source opens your existing private Site URL by default. For your own new deployment, update the SITE and HOST constants in Android MainActivity.java and the site constant in windows/main.go. The local web server does not replace the remote private identity and cannot be accessed from a phone unless a separately secured deployment is configured.
+
+## Access recovery
+
+For the existing private site, use https://atomic-habit-personal-tracker.humblecrown128.chatgpt.site/repair?auto=1 to refresh only cached app files. Open in Chrome and use the original ChatGPT account if authentication is requested. No stored tasks or personal settings are removed.
+
+## Privacy
+
+This archive contains source code, graphics, third-party library source/licensing, migrations, test fixtures and local build instructions. It does **not** contain your real task database, login tokens, cloud credentials, private APK signing key, or private signing password.
+
+### Mobile compatibility (v1.5.2)
+The normal mobile layout automatically avoids full-window decorative compositing and continuous hidden animations while retaining the Spider-Man theme. If a device still has rendering trouble, open the existing private website with `?mobile-safe=1`. This keeps account access and task data unchanged. For local development, `npm run dev` also provides `/__mobile-preview` for testing 393px and 360px viewports using an isolated database.

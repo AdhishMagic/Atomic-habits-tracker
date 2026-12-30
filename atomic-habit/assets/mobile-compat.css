@@ -1,0 +1,30 @@
+/* Mobile compatibility: keep the web-slinger palette while avoiding full-viewport
+   compositing layers and continuous off-screen animation on touch browsers. */
+html{color-scheme:only dark;}
+body{background:#080f1e;min-height:100vh;}
+body::before{content:none;display:none}
+.shell{display:block;position:static;z-index:auto;min-height:100vh}
+.sidebar{display:block;position:static;height:0;min-height:0;padding:0;border:0;overflow:visible;background:none}
+.sidebar::before,.sidebar>div:not(.nav){display:none}
+.sidebar .nav{position:fixed;left:0;right:0;bottom:0;display:flex;gap:2px;z-index:20;background:#0d192c;box-shadow:none;overflow:visible}
+.sidebar .nav button{flex:1;min-width:0;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:3px;padding:6px 2px;font-size:10px;min-height:50px}.sidebar .nav svg{width:20px;height:20px}
+.main{position:static;width:100%;max-width:100%;min-width:0;padding:16px 13px 96px;padding-bottom:calc(88px + env(safe-area-inset-bottom,0px));margin:0 auto}
+.hero{isolation:auto;background:#52233e var(--sp-web) no-repeat right -35px top -35px/170px;box-shadow:none}
+.hero::before,.hero::after{content:none;display:none}
+.card,.stat,.project-card{background:#142139;box-shadow:none}
+.ring{background:#243954;background:conic-gradient(#ed4a65 var(--progress,0%),#243954 0);border:1px solid #ed4a65}.ring::before{background:#172740}
+dialog:not([open]){display:none!important}
+dialog[open]{background:#142139;box-shadow:none}
+dialog::backdrop,.call-dialog::backdrop{background:#070c18cc;backdrop-filter:none;-webkit-backdrop-filter:none}
+.call-dialog[open]{isolation:auto;background:#18243c;min-height:100vh;min-height:100dvh}
+.call-dialog::before{content:none;display:none}
+.web-loader{display:none;overflow:hidden;opacity:1;transition:none;background:#ff4d69}
+.web-loader.active{display:block}
+.web-loader::before,.web-loader::after{content:none;display:none;animation:none}
+.theme-pulse .hero,.theme-pulse .card,.theme-pulse .call-avatar,.download-shoot,.web-action.shot::after{animation:none!important}
+.download-group.download-shoot::after,.web-action::after{content:none;display:none}
+button:active:not(:disabled){transform:none}
+.mobile-mark{display:grid;place-items:center;width:29px;height:29px;overflow:hidden;flex:none;border-radius:9px}.top-brand{min-width:0}.top-download-row{flex-wrap:wrap;z-index:auto}
+.top-download-actions{max-width:100%;min-width:0}
+.projects-grid{grid-template-columns:minmax(0,1fr)}
+@media(max-width:360px){.nav button{font-size:9px}.header h1{font-size:24px}.top-download-row .eyebrow{font-size:10px}}
