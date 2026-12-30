@@ -60,12 +60,14 @@ CSRF token for compatible browsers and WebViews; repeated attempts are limited.
   unexpired session persistence.
 
 ## Native installers and reminders
-The old Android and Windows binaries point to the original private site.
-The v1.6 Android and updated Windows sources now target the Cloudflare hostname
-and open the same account setup/login form by default. The web app hides old
-download controls so no outdated binary is offered. Keep the same
-original Android signing key if upgrading an existing APK; never commit it.
-New installer hosting is a separate release step (R2 billing may be required).
+The v1.6 Android and updated Windows sources target the Cloudflare hostname
+and open the same account setup/login form. The website links to the Android APK,
+Windows setup EXE and portable EXE in the
+[v1.6 Cloudflare release](https://github.com/AdhishMagic/Atomic-habits-tracker/releases/tag/v1.6.0-cloudflare).
+The release binaries came from the supplied update archive; their SHA-256 hashes
+are listed in the release. The native build workflow also produces Windows
+executables and an unsigned Android APK as Actions artifacts. To upgrade an
+existing Android installation, sign with the original private key; never commit it.
 The original Dot reminder connector/schedules still read the original site, not
 this independent DB. The standalone /mcp and internal release seeding route are
 disabled until separately secured. Native call delivery needs device testing.
