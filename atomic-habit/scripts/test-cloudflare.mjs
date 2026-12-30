@@ -9,8 +9,9 @@ const DB={prepare(sql){return {bind(...params){const q=db.prepare(sql);return {a
 const key=randomBytes(32).toString('base64url'),env={DB,TRACKER_ACCESS_KEY:key};
 const origin='https://tracker.example.com';
 const send=(path,options={},e=env)=>worker.fetch(new Request(origin+path,options),e);
-assert.equal((await send('/',{},{})).status,503);
-assert.equal((await send('/',{}, {TRACKER_ACCESS_KEY:'weak'})).status,503);
+const missing=await send('/',{},{});assert.equal(missing.status,503);assert.match(await missing.text(),/not configured/);
+const bad=await send('/',{}, {TRACKER_ACCESS_KEY:'weak'});assert.equal(bad.status,503);assert.match(await bad.text(),/format is invalid/);
+assert.equal((await send('/',{}, {...env,TRACKER_ACCESS_KEY:'  '+key+'\n'})).status,303);
 assert.equal((await send('/')).status,303);
 assert.equal((await send('/api/state',{headers:{'oai-authenticated-user-id':'fake'}})).status,401);
 assert.equal((await send('/icon-192.png')).status,200);
