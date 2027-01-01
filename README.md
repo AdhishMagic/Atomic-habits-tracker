@@ -74,3 +74,22 @@ The normal mobile layout automatically avoids full-window decorative compositing
 See [CLOUDFLARE_DEPLOYMENT.md](CLOUDFLARE_DEPLOYMENT.md) for Workers Free,
 D1, private owner login and GitHub automatic deployment. The original local
 runner is unchanged. No credentials or personal task records belong in Git.
+
+## Flutter native client
+The native Flutter client is under `flutter_app/`; it uses Flutter widgets and
+the Cloudflare native bearer-token API, not the legacy Android or Windows
+WebView wrappers. It now includes Excel/CSV import, charted exports, explicit
+archive confirmation, analytics, a local confirmed-action coach with voice,
+scheduled accountability reminders/call UI, a focus timer, and opt-in
+Android-only digital detox. Those feature paths have local Flutter analyzer
+and test coverage; they have not yet passed Android/Windows build or real-device
+verification.
+
+The Flutter workflow runs for every `flutter_app/**` push or pull request and
+builds Android on Ubuntu and Windows on Windows from the same commit. The
+current local Windows environment has no Android SDK or Visual Studio C++
+workload. Local Flutter dependency resolution, analyzer, and tests pass, but
+there has not yet been a GitHub Actions run or verified release artifact. Keep
+the existing v1.6.0 release and Cloudflare download links unchanged until CI,
+signing, installer, and device release gates pass. See
+[flutter_app/README.md](flutter_app/README.md) for detailed limitations.

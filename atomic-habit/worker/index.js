@@ -391,7 +391,7 @@ export function followUpCandidates(list,now=new Date()){
  }
  return out.sort((a,b)=>b.minutes_since_due_or_last_update-a.minutes_since_due_or_last_update).slice(0,50);
 }
-async function summary(db,owner){
+export async function summary(db,owner){
  const now=new Date(),p=istParts(now),day=istDate(now),local=day+'T'+p.hour+':'+p.minute;
  const [t,c,expired,prefs]=await Promise.all([
  db.prepare('SELECT id,title,project,starts_at,due_at,priority,status,completed_at,updated_at FROM tasks WHERE owner=? AND deleted_at IS NULL').bind(owner).all(),

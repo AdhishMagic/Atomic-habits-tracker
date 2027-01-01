@@ -1,0 +1,1442 @@
+import 'dart:async';
+
+// Compatibility with the pinned Flutter SDK and existing Material widget library.
+// ignore: deprecated_member_use
+import 'package:flutter/material.dart';
+
+import 'api.dart';
+import 'models.dart';
+import 'coach.dart';
+import 'analytics.dart';
+import 'detox.dart';
+import 'device_screens.dart';
+import 'device_services.dart';
+import 'focus.dart';
+import 'spreadsheet.dart';
+import 'visuals.dart';
+
+Future<void> main() async {
+  WidgetsFlutterBinding.ensureInitialized();
+  final devices = DeviceServices();
+  try {
+    await devices.initialize();
+  } catch (e) {
+    devices.initializationError = e.toString();
+  }
+  runApp(AtomicHabit(api: CloudflareApi(), devices: devices));
+}
+
+class AtomicHabit extends StatelessWidget {
+  final TrackerApi api;
+  final DeviceServices? devices;
+  const AtomicHabit({super.key, required this.api, this.devices});
+  @override
+  Widget build(BuildContext context) => MaterialApp(
+    title: 'Atomic Habit',
+    debugShowCheckedModeBanner: false,
+    builder: (context, child) => Stack(
+      fit: StackFit.expand,
+      children: [
+        CustomPaint(painter: WebMotifPainter()),
+        child ?? const SizedBox.shrink(),
+      ],
+    ),
+    theme: ThemeData(
+      useMaterial3: true,
+      brightness: Brightness.dark,
+      colorScheme: ColorScheme.fromSeed(
+        seedColor: crimson,
+        brightness: Brightness.dark,
+        surface: panel,
+        primary: crimson,
+      ),
+      scaffoldBackgroundColor: Colors.transparent,
+      cardTheme: const CardThemeData(
+        color: panel,
+        margin: EdgeInsets.symmetric(vertical: 6),
+      ),
+      inputDecorationTheme: const InputDecorationTheme(
+        border: OutlineInputBorder(),
+        filled: true,
+        fillColor: midnight,
+      ),
+      navigationBarTheme: const NavigationBarThemeData(backgroundColor: panel),
+      navigationRailTheme: const NavigationRailThemeData(
+        backgroundColor: panel,
+      ),
+    ),
+    home: Workspace(api: api, devices: devices),
+  );
+}
+
+class Workspace extends StatefulWidget {
+  final TrackerApi api;
+  final DeviceServices? devices;
+  const Workspace({super.key, required this.api, this.devices});
+  @override
+  State<Workspace> createState() => _WorkspaceState();
+}
+
+class _WorkspaceState extends State<Workspace> with WidgetsBindingObserver {
+  bool signedIn = false;
+  bool busy = true;
+  String? error;
+  TrackerState? state;
+  int selected = 0;
+  Timer? syncTimer;
+  final email = TextEditingController();
+  final password = TextEditingController();
+  bool visible = false;
+  String? deviceError;
+  final pages = const [
+    'Today',
+    'Tasks',
+    'Projects',
+    'Coach',
+    'Progress',
+    'Recovery',
+  ];
+  final icons = const [
+    Icons.today,
+    Icons.checklist,
+    Icons.folder_outlined,
+    Icons.auto_awesome,
+    Icons.insights,
+    Icons.restore,
+  ];
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addObserver(this);
+    final devices = widget.devices;
+    if (devices != null) {
+      devices.onIncomingCall = (key) {
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          if (mounted) unawaited(_openCall(key));
+        });
+      };
+      deviceError = devices.initializationError;
+    }
+    _restore();
+    syncTimer = Timer.periodic(const Duration(minutes: 1), (_) {
+      if (signedIn && !busy) refresh();
+    });
+  }
+
+  @override
+  void dispose() {
+    syncTimer?.cancel();
+    WidgetsBinding.instance.removeObserver(this);
+    widget.devices?.onIncomingCall = null;
+    email.dispose();
+    password.dispose();
+    super.dispose();
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState next) {
+    if (next == AppLifecycleState.resumed && signedIn && !busy) refresh();
+  }
+
+  void setFailure(Object e) {
+    if (!mounted) return;
+    if (e is ApiException && e.status == 401) {
+      signedIn = false;
+      state = null;
+      selected = 0;
+    }
+    error = e is ApiException
+        ? e.message
+        : 'Connection unavailable. Please retry.';
+  }
+
+  Future<void> _restore() async {
+    try {
+      signedIn = await widget.api.restoreSession();
+      if (signedIn) {
+        state = TrackerState(await widget.api.request('GET', '/state'));
+        unawaited(_syncDeviceReminders());
+      }
+    } catch (e) {
+      setFailure(e);
+    }
+    if (mounted) setState(() => busy = false);
+  }
+
+  Future<void> signIn() async {
+    if (busy || email.text.trim().isEmpty || password.text.isEmpty) return;
+    setState(() {
+      busy = true;
+      error = null;
+    });
+    try {
+      await widget.api.login(email.text, password.text);
+      signedIn = true;
+      password.clear();
+      state = TrackerState(await widget.api.request('GET', '/state'));
+      unawaited(_syncDeviceReminders());
+    } catch (e) {
+      setFailure(e);
+    } finally {
+      if (mounted) setState(() => busy = false);
+    }
+  }
+
+  Future<void> refresh() async {
+    if (busy || !signedIn) return;
+    setState(() {
+      busy = true;
+      error = null;
+    });
+    try {
+      state = TrackerState(await widget.api.request('GET', '/state'));
+      unawaited(_syncDeviceReminders());
+    } catch (e) {
+      setFailure(e);
+    } finally {
+      if (mounted) setState(() => busy = false);
+    }
+  }
+
+  Future<bool> update(String method, String path, [Json? body]) async {
+    if (busy || !signedIn) return false;
+    setState(() {
+      busy = true;
+      error = null;
+    });
+    try {
+      await widget.api.request(method, path, body);
+      state = TrackerState(await widget.api.request('GET', '/state'));
+      unawaited(_syncDeviceReminders());
+      return true;
+    } catch (e) {
+      setFailure(e);
+      return false;
+    } finally {
+      if (mounted) setState(() => busy = false);
+    }
+  }
+
+  Future<void> logout() async {
+    if (busy) return;
+    setState(() {
+      busy = true;
+      error = null;
+    });
+    try {
+      await widget.api.logout();
+    } catch (_) {
+      error =
+          'Signed out locally. The server session could not be revoked; it will expire.';
+    }
+    try {
+      await widget.devices?.syncCallReminders([]);
+    } catch (e) {
+      deviceError = 'Could not cancel local reminders during sign-out: $e';
+    } finally {
+      if (mounted) {
+        setState(() {
+          signedIn = false;
+          state = null;
+          selected = 0;
+          busy = false;
+        });
+      }
+    }
+  }
+
+  Future<void> _syncDeviceReminders() async {
+    final devices = widget.devices, current = state;
+    if (devices == null || current == null) return;
+    try {
+      await devices.syncCallReminders(
+        current.tasks,
+        coachName: text(current.coachProfile, 'coach_name', 'Atomic Habit'),
+      );
+      if (mounted) setState(() => deviceError = devices.initializationError);
+    } catch (e) {
+      if (mounted) setState(() => deviceError = 'Reminder sync failed: $e');
+    }
+  }
+
+  Future<void> _openCall(String key) async {
+    final current = state;
+    if (!signedIn || current == null || !mounted) return;
+    await Navigator.of(context).push<void>(
+      MaterialPageRoute(
+        builder: (_) => AccountabilityCallScreen(
+          callKey: key,
+          data: current,
+          api: widget.api,
+          devices: widget.devices ?? DeviceServices(),
+          update: update,
+          confirm: confirm,
+        ),
+      ),
+    );
+  }
+
+  Future<void> _openReminderSettings() async {
+    final devices = widget.devices;
+    if (devices == null || state == null) return;
+    await Navigator.of(context).push<void>(
+      MaterialPageRoute(
+        builder: (_) => ReminderSettingsScreen(
+          devices: devices,
+          sync: _syncDeviceReminders,
+          testCall: () {
+            Navigator.of(context).pop();
+            WidgetsBinding.instance.addPostFrameCallback((_) {
+              if (mounted) {
+                unawaited(
+                  _openCall('test@${DateTime.now().toIso8601String()}'),
+                );
+              }
+            });
+          },
+        ),
+      ),
+    );
+  }
+
+  Future<void> _openSpreadsheetTools() async {
+    await Navigator.of(context).push<void>(
+      MaterialPageRoute(
+        builder: (_) => SpreadsheetTools(api: widget.api, refresh: refresh),
+      ),
+    );
+  }
+
+  Future<bool> confirm(String title, String message) async =>
+      await showDialog<bool>(
+        context: context,
+        builder: (ctx) => AlertDialog(
+          title: Text(title),
+          content: Text(message),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(ctx, false),
+              child: const Text('Cancel'),
+            ),
+            FilledButton(
+              onPressed: () => Navigator.pop(ctx, true),
+              child: const Text('Confirm'),
+            ),
+          ],
+        ),
+      ) ??
+      false;
+
+  Future<void> editTask([Json? row]) async {
+    final data = await showDialog<Json>(
+      context: context,
+      builder: (_) => TaskEditor(row: row, projects: state?.projects ?? []),
+    );
+    if (data == null || !mounted) return;
+    if (row != null) data['expected_updated_at'] = row['updated_at'];
+    await update(
+      row == null ? 'POST' : 'PATCH',
+      row == null ? '/tasks' : '/tasks/${row['id']}',
+      data,
+    );
+  }
+
+  Future<void> editProject([Json? row]) async {
+    final data = await showDialog<Json>(
+      context: context,
+      builder: (_) => ProjectEditor(row: row),
+    );
+    if (data == null || !mounted) return;
+    if (row != null) data['expected_updated_at'] = row['updated_at'];
+    await update(
+      row == null ? 'POST' : 'PATCH',
+      row == null ? '/projects' : '/projects/${row['id']}',
+      data,
+    );
+  }
+
+  Future<void> taskAction(Json task, String action) async {
+    final id = text(task, 'id');
+    switch (action) {
+      case 'edit':
+        await editTask(task);
+        break;
+      case 'detail':
+        await details(task);
+        break;
+      case 'delete':
+        if (await confirm('Move to Recovery?', text(task, 'title'))) {
+          await update('DELETE', '/tasks/$id', {
+            'confirmed': true,
+            'expected_updated_at': task['updated_at'],
+          });
+        }
+        break;
+      case 'restore':
+        if (await confirm('Restore task?', text(task, 'title'))) {
+          await update('POST', '/tasks/$id/restore', {
+            'confirmed': true,
+            'expected_updated_at': task['updated_at'],
+          });
+        }
+        break;
+      case 'done':
+        if (await confirm('Mark completed?', text(task, 'title'))) {
+          await update('PATCH', '/tasks/$id', {
+            'status': 'done',
+            'expected_updated_at': task['updated_at'],
+          });
+        }
+        break;
+      case 'progress':
+      case 'pending':
+        await update('PATCH', '/tasks/$id', {
+          'status': action,
+          'expected_updated_at': task['updated_at'],
+        });
+        break;
+    }
+  }
+
+  Future<void> details(Json task) async {
+    final id = text(task, 'id');
+    try {
+      final history = await widget.api.request('GET', '/tasks/$id/history');
+      if (!mounted) return;
+      await showDialog<void>(
+        context: context,
+        builder: (ctx) => AlertDialog(
+          title: Text(text(task, 'title')),
+          content: SizedBox(
+            width: 500,
+            child: ListView(
+              shrinkWrap: true,
+              children: [
+                Text(text(task, 'notes', 'No notes')),
+                const Divider(),
+                const Text(
+                  'Subtasks',
+                  style: TextStyle(fontWeight: FontWeight.bold),
+                ),
+                for (final sub in state!.forTask(id))
+                  ListTile(
+                    leading: Icon(
+                      sub['done'] == 1
+                          ? Icons.check_circle
+                          : Icons.circle_outlined,
+                    ),
+                    title: Text(text(sub, 'title')),
+                    onTap: () async {
+                      Navigator.pop(ctx);
+                      await update('PATCH', '/subtasks/${sub['id']}', {
+                        'done': sub['done'] != 1,
+                      });
+                    },
+                    trailing: IconButton(
+                      icon: const Icon(Icons.delete_outline),
+                      onPressed: () async {
+                        Navigator.pop(ctx);
+                        if (await confirm(
+                          'Remove subtask?',
+                          text(sub, 'title'),
+                        )) {
+                          await update('DELETE', '/subtasks/${sub['id']}');
+                        }
+                      },
+                    ),
+                  ),
+                OutlinedButton.icon(
+                  icon: const Icon(Icons.add),
+                  label: const Text('Add subtask'),
+                  onPressed: () async {
+                    Navigator.pop(ctx);
+                    final title = await askText('New subtask', 'Title');
+                    if (title != null && title.trim().isNotEmpty) {
+                      await update('POST', '/tasks/$id/subtasks', {
+                        'title': title.trim(),
+                      });
+                    }
+                  },
+                ),
+                const Divider(),
+                const Text(
+                  'History',
+                  style: TextStyle(fontWeight: FontWeight.bold),
+                ),
+                for (final h in (history['history'] as List? ?? []))
+                  ListTile(
+                    title: Text('${h['event']}'),
+                    subtitle: Text('${h['detail']}\n${h['created_at']}'),
+                  ),
+              ],
+            ),
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(ctx),
+              child: const Text('Close'),
+            ),
+          ],
+        ),
+      );
+    } catch (e) {
+      if (mounted) setState(() => setFailure(e));
+    }
+  }
+
+  Future<String?> askText(
+    String heading,
+    String label, [
+    String initial = '',
+  ]) async {
+    final c = TextEditingController(text: initial);
+    final result = await showDialog<String>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: Text(heading),
+        content: TextField(
+          controller: c,
+          decoration: InputDecoration(labelText: label),
+          autofocus: true,
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx),
+            child: const Text('Cancel'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(ctx, c.text),
+            child: const Text('Save'),
+          ),
+        ],
+      ),
+    );
+    c.dispose();
+    return result;
+  }
+
+  Widget taskTile(Json task) {
+    final status = text(task, 'status');
+    return Card(
+      child: ListTile(
+        leading: Icon(
+          status == 'done'
+              ? Icons.check_circle
+              : status == 'progress'
+              ? Icons.play_circle_outline
+              : Icons.radio_button_unchecked,
+          color: status == 'done' ? Colors.greenAccent : ice,
+        ),
+        title: Text(text(task, 'title')),
+        subtitle: Text(
+          [
+            text(task, 'project'),
+            text(task, 'due_at').replaceFirst('T', ' '),
+            text(task, 'priority'),
+          ].where((x) => x.isNotEmpty).join(' · '),
+        ),
+        onTap: busy ? null : () => taskAction(task, 'detail'),
+        trailing: PopupMenuButton<String>(
+          enabled: !busy,
+          onSelected: (a) => taskAction(task, a),
+          itemBuilder: (_) => [
+            if (task['deleted_at'] != null)
+              const PopupMenuItem(value: 'restore', child: Text('Restore'))
+            else ...[
+              const PopupMenuItem(value: 'edit', child: Text('Edit')),
+              if (status != 'done')
+                const PopupMenuItem(value: 'done', child: Text('Complete')),
+              if (status == 'pending')
+                const PopupMenuItem(value: 'progress', child: Text('Start')),
+              if (status != 'pending')
+                const PopupMenuItem(value: 'pending', child: Text('Reopen')),
+              const PopupMenuItem(
+                value: 'delete',
+                child: Text('Move to Recovery'),
+              ),
+            ],
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget taskList(List<Json> tasks) => tasks.isEmpty
+      ? const Card(
+          child: Padding(
+            padding: EdgeInsets.all(24),
+            child: Text('No tasks here yet.'),
+          ),
+        )
+      : Column(children: tasks.map(taskTile).toList());
+
+  Widget metric(String label, int value) => Expanded(
+    child: Card(
+      child: Padding(
+        padding: const EdgeInsets.all(12),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text(
+              '$value',
+              style: const TextStyle(
+                fontSize: 28,
+                fontWeight: FontWeight.bold,
+                color: ice,
+              ),
+            ),
+            Text(label, style: const TextStyle(fontSize: 12)),
+          ],
+        ),
+      ),
+    ),
+  );
+
+  Widget content(TrackerState data) {
+    switch (selected) {
+      case 0:
+        final today = data.today(DateTime.now()),
+            done = today.where((t) => t['status'] == 'done').length;
+        return Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Card(
+              child: Padding(
+                padding: const EdgeInsets.all(20),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      'YOUR DAY · ${istDay(DateTime.now())}',
+                      style: const TextStyle(
+                        color: ice,
+                        fontWeight: FontWeight.bold,
+                      ),
+                    ),
+                    const SizedBox(height: 10),
+                    const Text(
+                      'Make today count.',
+                      style: TextStyle(
+                        fontSize: 28,
+                        fontWeight: FontWeight.w800,
+                      ),
+                    ),
+                    const SizedBox(height: 12),
+                    LinearProgressIndicator(
+                      value: today.isEmpty ? 0 : done / today.length,
+                      minHeight: 8,
+                      borderRadius: BorderRadius.circular(4),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+            Row(
+              children: [
+                metric('Scheduled', today.length),
+                metric('Completed', done),
+                metric(
+                  'Open',
+                  data.active.where((t) => t['status'] != 'done').length,
+                ),
+              ],
+            ),
+            const SizedBox(height: 16),
+            const Text(
+              'Today',
+              style: TextStyle(fontSize: 20, fontWeight: FontWeight.bold),
+            ),
+            taskList(today),
+          ],
+        );
+      case 1:
+        return taskList(data.active);
+      case 2:
+        return Column(
+          children: [
+            if (data.projects.isEmpty)
+              const Card(
+                child: Padding(
+                  padding: EdgeInsets.all(24),
+                  child: Text('Create your first project.'),
+                ),
+              ),
+            for (final p in data.projects)
+              Card(
+                child: ListTile(
+                  title: Text(text(p, 'name')),
+                  subtitle: Text(
+                    '${data.forProject(text(p, 'id')).length} tasks · ${text(p, 'description')}',
+                  ),
+                  onTap: busy ? null : () => editProject(p),
+                  trailing: PopupMenuButton<String>(
+                    onSelected: (v) async {
+                      if (v == 'edit') {
+                        await editProject(p);
+                        return;
+                      }
+                      final n = data.tasks
+                          .where((t) => t['project_id'] == p['id'])
+                          .length;
+                      if (await confirm(
+                        'Remove project?',
+                        'All $n linked tasks will be preserved and unlinked.',
+                      )) {
+                        await update('DELETE', '/projects/${p['id']}', {
+                          'confirmed': true,
+                          'expected_updated_at': p['updated_at'],
+                          'expected_task_count': n,
+                        });
+                      }
+                    },
+                    itemBuilder: (_) => const [
+                      PopupMenuItem(value: 'edit', child: Text('Edit')),
+                      PopupMenuItem(value: 'delete', child: Text('Remove')),
+                    ],
+                  ),
+                ),
+              ),
+            const Card(
+              child: ListTile(
+                title: Text('Recent activity'),
+                subtitle: Text('Latest task updates'),
+              ),
+            ),
+            for (final event in data.reportHistory.take(30))
+              Card(
+                child: ListTile(
+                  title: Text(
+                    '${text(event, 'event')} · ${text(data.tasks.firstWhere((task) => task['id'] == event['task_id'], orElse: () => {}), 'title', 'Task')}',
+                  ),
+                  subtitle: Text(text(event, 'created_at')),
+                ),
+              ),
+            const Card(
+              child: ListTile(
+                title: Text('Daily check-ins'),
+                subtitle: Text('Recent moods and reflections'),
+              ),
+            ),
+            for (final checkin in data.checkins.take(7))
+              Card(
+                child: ListTile(
+                  title: Text(
+                    '${text(checkin, 'day')} · ${text(checkin, 'mood')}',
+                  ),
+                  subtitle: Text(text(checkin, 'reflection')),
+                ),
+              ),
+          ],
+        );
+      case 3:
+        return CheckIn(
+          data: data,
+          busy: busy,
+          request: widget.api.request,
+          update: update,
+          askText: askText,
+          confirm: confirm,
+        );
+      case 4:
+        return Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [AnalyticsCharts(data: data)],
+        );
+      case 5:
+        return Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            OutlinedButton.icon(
+              onPressed: busy ? null : _openSpreadsheetTools,
+              icon: const Icon(Icons.table_view),
+              label: const Text('Import, export, and archive with Excel'),
+            ),
+            taskList(data.recovery),
+          ],
+        );
+      default:
+        return const SizedBox.shrink();
+    }
+  }
+
+  Widget loginView() => Center(
+    child: SingleChildScrollView(
+      padding: const EdgeInsets.all(24),
+      child: ConstrainedBox(
+        constraints: const BoxConstraints(maxWidth: 420),
+        child: Card(
+          child: Padding(
+            padding: const EdgeInsets.all(24),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Align(
+                  alignment: Alignment.centerLeft,
+                  child: ClipRRect(
+                    borderRadius: BorderRadius.circular(14),
+                    child: Image.asset(
+                      'assets/logo.png',
+                      width: 64,
+                      height: 64,
+                    ),
+                  ),
+                ),
+                const SizedBox(height: 20),
+                const Text(
+                  'Atomic Habit',
+                  style: TextStyle(fontSize: 30, fontWeight: FontWeight.bold),
+                ),
+                const Text('Private workspace', style: TextStyle(color: ice)),
+                const SizedBox(height: 24),
+                TextField(
+                  controller: email,
+                  keyboardType: TextInputType.emailAddress,
+                  decoration: const InputDecoration(labelText: 'Email'),
+                  autocorrect: false,
+                  enabled: !busy,
+                ),
+                const SizedBox(height: 16),
+                TextField(
+                  controller: password,
+                  obscureText: !visible,
+                  enableSuggestions: false,
+                  autocorrect: false,
+                  decoration: InputDecoration(
+                    labelText: 'Password',
+                    suffixIcon: IconButton(
+                      onPressed: () => setState(() => visible = !visible),
+                      icon: Icon(
+                        visible ? Icons.visibility_off : Icons.visibility,
+                      ),
+                    ),
+                  ),
+                  enabled: !busy,
+                  onSubmitted: (_) => signIn(),
+                ),
+                if (error != null)
+                  Padding(
+                    padding: const EdgeInsets.only(top: 12),
+                    child: Text(
+                      error!,
+                      style: const TextStyle(color: Colors.redAccent),
+                    ),
+                  ),
+                const SizedBox(height: 18),
+                FilledButton(
+                  onPressed: busy ? null : signIn,
+                  child: Text(busy ? 'Please wait…' : 'Sign in'),
+                ),
+                const SizedBox(height: 8),
+                const Text(
+                  'For account setup or recovery, use your existing private website.',
+                  style: TextStyle(fontSize: 12, color: ice),
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    ),
+  );
+
+  @override
+  Widget build(BuildContext context) {
+    if (!signedIn) return Scaffold(body: loginView());
+    return LayoutBuilder(
+      builder: (context, box) {
+        final wide = box.maxWidth >= 800;
+        return Scaffold(
+          appBar: AppBar(
+            title: Row(
+              children: [
+                Image.asset('assets/logo.png', width: 32),
+                const SizedBox(width: 10),
+                Text(pages[selected]),
+              ],
+            ),
+            actions: [
+              IconButton(
+                tooltip: 'Focus timer',
+                onPressed: widget.devices == null
+                    ? null
+                    : () => Navigator.push(
+                        context,
+                        MaterialPageRoute(
+                          builder: (_) =>
+                              FocusTimerScreen(devices: widget.devices!),
+                        ),
+                      ),
+                icon: const Icon(Icons.timer_outlined),
+              ),
+              PopupMenuButton<String>(
+                tooltip: 'Tools',
+                onSelected: (action) {
+                  switch (action) {
+                    case 'spreadsheet':
+                      unawaited(_openSpreadsheetTools());
+                      break;
+                    case 'reminders':
+                      unawaited(_openReminderSettings());
+                      break;
+                    case 'detox':
+                      Navigator.push<void>(
+                        context,
+                        MaterialPageRoute(builder: (_) => const DetoxScreen()),
+                      );
+                      break;
+                  }
+                },
+                itemBuilder: (_) => const [
+                  PopupMenuItem(
+                    value: 'spreadsheet',
+                    child: Text('Excel import and export'),
+                  ),
+                  PopupMenuItem(
+                    value: 'reminders',
+                    child: Text('Reminders and calls'),
+                  ),
+                  PopupMenuItem(value: 'detox', child: Text('Digital detox')),
+                ],
+              ),
+              IconButton(
+                tooltip: 'Sync',
+                onPressed: busy ? null : refresh,
+                icon: const Icon(Icons.refresh),
+              ),
+              IconButton(
+                tooltip: 'Sign out',
+                onPressed: busy ? null : logout,
+                icon: const Icon(Icons.logout),
+              ),
+            ],
+          ),
+          floatingActionButton: selected <= 2
+              ? FloatingActionButton.extended(
+                  onPressed: busy
+                      ? null
+                      : selected == 2
+                      ? () => editProject()
+                      : () => editTask(),
+                  icon: const Icon(Icons.add),
+                  label: Text(selected == 2 ? 'Add project' : 'Add task'),
+                )
+              : null,
+          bottomNavigationBar: wide
+              ? null
+              : NavigationBar(
+                  selectedIndex: selected,
+                  labelBehavior:
+                      NavigationDestinationLabelBehavior.onlyShowSelected,
+                  onDestinationSelected: (i) => setState(() => selected = i),
+                  destinations: [
+                    for (int i = 0; i < pages.length; i++)
+                      NavigationDestination(
+                        icon: Icon(icons[i]),
+                        label: pages[i],
+                      ),
+                  ],
+                ),
+          body: Row(
+            children: [
+              if (wide)
+                NavigationRail(
+                  extended: true,
+                  selectedIndex: selected,
+                  onDestinationSelected: (i) => setState(() => selected = i),
+                  destinations: [
+                    for (int i = 0; i < pages.length; i++)
+                      NavigationRailDestination(
+                        icon: Icon(icons[i]),
+                        label: Text(pages[i]),
+                      ),
+                  ],
+                ),
+              Expanded(
+                child: Column(
+                  children: [
+                    if (busy) const LinearProgressIndicator(),
+                    if (error != null)
+                      MaterialBanner(
+                        content: Text(error!),
+                        actions: [
+                          TextButton(
+                            onPressed: busy ? null : refresh,
+                            child: const Text('Retry'),
+                          ),
+                          if (deviceError != null)
+                            MaterialBanner(
+                              content: Text(deviceError!),
+                              actions: [
+                                TextButton(
+                                  onPressed: _syncDeviceReminders,
+                                  child: const Text('Retry'),
+                                ),
+                              ],
+                            ),
+                        ],
+                      ),
+                    Expanded(
+                      child: state == null
+                          ? const Center(
+                              child: Text(
+                                'Reconnect to load your private tasks.',
+                              ),
+                            )
+                          : RefreshIndicator(
+                              onRefresh: refresh,
+                              child: ListView(
+                                padding: const EdgeInsets.fromLTRB(
+                                  16,
+                                  12,
+                                  16,
+                                  90,
+                                ),
+                                children: [content(state!)],
+                              ),
+                            ),
+                    ),
+                  ],
+                ),
+              ),
+            ],
+          ),
+        );
+      },
+    );
+  }
+}
+
+class TaskEditor extends StatefulWidget {
+  final Json? row;
+  final List<Json> projects;
+  const TaskEditor({super.key, this.row, required this.projects});
+  @override
+  State<TaskEditor> createState() => _TaskEditorState();
+}
+
+class _TaskEditorState extends State<TaskEditor> {
+  final form = GlobalKey<FormState>();
+  late final TextEditingController title, notes;
+  late String start, due, priority, color, project;
+  static const colors = ['mint', 'violet', 'amber', 'blue', 'rose'];
+  @override
+  void initState() {
+    super.initState();
+    final r = widget.row ?? {};
+    title = TextEditingController(text: text(r, 'title'));
+    notes = TextEditingController(text: text(r, 'notes'));
+    start = text(r, 'starts_at');
+    due = text(r, 'due_at');
+    priority = text(r, 'priority', 'normal');
+    color = text(r, 'color', 'mint');
+    project = text(r, 'project_id');
+    if (!widget.projects.any((p) => p['id'] == project)) project = '';
+  }
+
+  @override
+  void dispose() {
+    title.dispose();
+    notes.dispose();
+    super.dispose();
+  }
+
+  Future<void> pick(bool isDue) async {
+    final initial =
+        DateTime.tryParse(isDue ? due : start) ?? istNow(DateTime.now());
+    final date = await showDatePicker(
+      context: context,
+      initialDate: initial,
+      firstDate: DateTime(2000),
+      lastDate: DateTime(2100),
+    );
+    if (date == null || !mounted) return;
+    final time = await showTimePicker(
+      context: context,
+      initialTime: TimeOfDay(hour: initial.hour, minute: initial.minute),
+    );
+    if (time != null && mounted) {
+      setState(() {
+        final value = localSchedule(date, time.hour, time.minute);
+        if (isDue) {
+          due = value;
+        } else {
+          start = value;
+        }
+      });
+    }
+  }
+
+  Widget dateRow(String label, String value, bool isDue) => Row(
+    children: [
+      Expanded(
+        child: OutlinedButton(
+          onPressed: () => pick(isDue),
+          child: Text(
+            value.isEmpty
+                ? label
+                : '$label: ${value.replaceFirst('T', ' ')} IST',
+          ),
+        ),
+      ),
+      IconButton(
+        onPressed: () => setState(() {
+          if (isDue) {
+            due = '';
+          } else {
+            start = '';
+          }
+        }),
+        icon: const Icon(Icons.clear),
+      ),
+    ],
+  );
+  @override
+  Widget build(BuildContext context) => AlertDialog(
+    title: Text(widget.row == null ? 'Add task' : 'Edit task'),
+    content: SizedBox(
+      width: 450,
+      child: Form(
+        key: form,
+        child: SingleChildScrollView(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              TextFormField(
+                controller: title,
+                maxLength: 160,
+                decoration: const InputDecoration(labelText: 'Task'),
+                validator: (v) =>
+                    (v ?? '').trim().isEmpty ? 'Enter a title' : null,
+              ),
+              const SizedBox(height: 8),
+              TextFormField(
+                controller: notes,
+                maxLength: 4000,
+                maxLines: 3,
+                decoration: const InputDecoration(labelText: 'Notes'),
+              ),
+              DropdownButtonFormField<String>(
+                initialValue: project,
+                decoration: const InputDecoration(labelText: 'Project'),
+                items: [
+                  const DropdownMenuItem(value: '', child: Text('None')),
+                  for (final p in widget.projects)
+                    DropdownMenuItem(
+                      value: text(p, 'id'),
+                      child: Text(
+                        text(p, 'name'),
+                        overflow: TextOverflow.ellipsis,
+                      ),
+                    ),
+                ],
+                onChanged: (v) => setState(() => project = v ?? ''),
+                isExpanded: true,
+              ),
+              const SizedBox(height: 8),
+              DropdownButtonFormField<String>(
+                initialValue: priority,
+                decoration: const InputDecoration(labelText: 'Priority'),
+                items: ['high', 'normal', 'low']
+                    .map((x) => DropdownMenuItem(value: x, child: Text(x)))
+                    .toList(),
+                onChanged: (v) => setState(() => priority = v ?? 'normal'),
+              ),
+              const SizedBox(height: 8),
+              DropdownButtonFormField<String>(
+                initialValue: color,
+                decoration: const InputDecoration(labelText: 'Color'),
+                items: colors
+                    .map((x) => DropdownMenuItem(value: x, child: Text(x)))
+                    .toList(),
+                onChanged: (v) => setState(() => color = v ?? 'mint'),
+              ),
+              dateRow('Start', start, false),
+              dateRow('Due', due, true),
+              if (start.isNotEmpty &&
+                  due.isNotEmpty &&
+                  start.compareTo(due) > 0)
+                const Text(
+                  'Due must follow start.',
+                  style: TextStyle(color: Colors.redAccent),
+                ),
+            ],
+          ),
+        ),
+      ),
+    ),
+    actions: [
+      TextButton(
+        onPressed: () => Navigator.pop(context),
+        child: const Text('Cancel'),
+      ),
+      FilledButton(
+        onPressed: () {
+          if (!form.currentState!.validate() ||
+              (start.isNotEmpty &&
+                  due.isNotEmpty &&
+                  start.compareTo(due) > 0)) {
+            return;
+          }
+          Navigator.pop(context, {
+            'title': title.text.trim(),
+            'notes': notes.text,
+            'starts_at': start,
+            'due_at': due,
+            'priority': priority,
+            'color': color,
+            'project_id': project.isEmpty ? null : project,
+            'project': project.isEmpty
+                ? ''
+                : text(
+                    widget.projects.firstWhere((p) => p['id'] == project),
+                    'name',
+                  ),
+          });
+        },
+        child: const Text('Save'),
+      ),
+    ],
+  );
+}
+
+class ProjectEditor extends StatefulWidget {
+  final Json? row;
+  const ProjectEditor({super.key, this.row});
+  @override
+  State<ProjectEditor> createState() => _ProjectEditorState();
+}
+
+class _ProjectEditorState extends State<ProjectEditor> {
+  late final TextEditingController name, description;
+  late String color;
+  final form = GlobalKey<FormState>();
+  @override
+  void initState() {
+    super.initState();
+    final r = widget.row ?? {};
+    name = TextEditingController(text: text(r, 'name'));
+    description = TextEditingController(text: text(r, 'description'));
+    color = text(r, 'color', 'mint');
+  }
+
+  @override
+  void dispose() {
+    name.dispose();
+    description.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) => AlertDialog(
+    title: Text(widget.row == null ? 'Add project' : 'Edit project'),
+    content: SizedBox(
+      width: 420,
+      child: Form(
+        key: form,
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            TextFormField(
+              controller: name,
+              maxLength: 80,
+              decoration: const InputDecoration(labelText: 'Name'),
+              validator: (v) =>
+                  (v ?? '').trim().isEmpty ? 'Enter a name' : null,
+            ),
+            TextFormField(
+              controller: description,
+              maxLength: 1000,
+              maxLines: 3,
+              decoration: const InputDecoration(labelText: 'Description'),
+            ),
+            DropdownButtonFormField<String>(
+              initialValue: color,
+              decoration: const InputDecoration(labelText: 'Color'),
+              items: _TaskEditorState.colors
+                  .map((x) => DropdownMenuItem(value: x, child: Text(x)))
+                  .toList(),
+              onChanged: (v) => setState(() => color = v ?? 'mint'),
+            ),
+          ],
+        ),
+      ),
+    ),
+    actions: [
+      TextButton(
+        onPressed: () => Navigator.pop(context),
+        child: const Text('Cancel'),
+      ),
+      FilledButton(
+        onPressed: () {
+          if (form.currentState!.validate()) {
+            Navigator.pop(context, {
+              'name': name.text.trim(),
+              'description': description.text,
+              'color': color,
+            });
+          }
+        },
+        child: const Text('Save'),
+      ),
+    ],
+  );
+}
+
+class CheckIn extends StatefulWidget {
+  final TrackerState data;
+  final bool busy;
+  final Future<bool> Function(String, String, [Json?]) update;
+  final Future<Json> Function(String, String, [Json?]) request;
+  final Future<String?> Function(String, String, [String]) askText;
+  final Future<bool> Function(String, String) confirm;
+  const CheckIn({
+    super.key,
+    required this.data,
+    required this.busy,
+    required this.update,
+    required this.request,
+    required this.askText,
+    required this.confirm,
+  });
+  @override
+  State<CheckIn> createState() => _CheckInState();
+}
+
+class _CheckInState extends State<CheckIn> {
+  final reflection = TextEditingController();
+  String mood = 'okay';
+  @override
+  void initState() {
+    super.initState();
+    for (final c in widget.data.checkins) {
+      if (c['day'] == istDay(DateTime.now())) {
+        mood = text(c, 'mood', 'okay');
+        reflection.text = text(c, 'reflection');
+        break;
+      }
+    }
+  }
+
+  @override
+  void dispose() {
+    reflection.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final name = text(widget.data.coachProfile, 'coach_name', 'Atomic Habit'),
+        tone = text(widget.data.coachPreferences, 'tone', 'friendly');
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Card(
+          child: ListTile(
+            leading: Image.asset('assets/logo.png', width: 48),
+            title: Text(name),
+            subtitle: Text('Daily check-in · $tone'),
+            trailing: IconButton(
+              tooltip: 'Rename coach',
+              onPressed: widget.busy
+                  ? null
+                  : () async {
+                      final result = await widget.askText(
+                        'Rename coach',
+                        'Name',
+                        name,
+                      );
+                      if (result != null &&
+                          await widget.confirm('Rename coach?', result)) {
+                        await widget.update('POST', '/coach/name', {
+                          'coach_name': result,
+                          'confirmed': true,
+                        });
+                      }
+                    },
+              icon: const Icon(Icons.edit),
+            ),
+          ),
+        ),
+        const SizedBox(height: 12),
+        const Text(
+          'How are you feeling?',
+          style: TextStyle(fontSize: 20, fontWeight: FontWeight.bold),
+        ),
+        Wrap(
+          spacing: 8,
+          children: [
+            for (final m in ['great', 'good', 'okay', 'hard', 'rough'])
+              ChoiceChip(
+                label: Text(m),
+                selected: mood == m,
+                onSelected: (_) => setState(() => mood = m),
+              ),
+          ],
+        ),
+        const SizedBox(height: 12),
+        TextField(
+          controller: reflection,
+          maxLength: 4000,
+          maxLines: 5,
+          decoration: const InputDecoration(labelText: 'Reflection'),
+        ),
+        FilledButton(
+          onPressed: widget.busy
+              ? null
+              : () async {
+                  if (await widget.confirm(
+                    'Save check-in?',
+                    'Your mood and reflection will be saved.',
+                  )) {
+                    await widget.update('POST', '/checkin', {
+                      'day': istDay(DateTime.now()),
+                      'mood': mood,
+                      'reflection': reflection.text,
+                    });
+                  }
+                },
+          child: const Text('Save check-in'),
+        ),
+        const SizedBox(height: 16),
+        Card(
+          child: Padding(
+            padding: const EdgeInsets.all(16),
+            child: DropdownButtonFormField<String>(
+              initialValue: tone,
+              decoration: const InputDecoration(
+                labelText: 'Coaching personality',
+              ),
+              items: [
+                'friendly',
+                'humble',
+                'sarcastic',
+                'strict',
+              ].map((x) => DropdownMenuItem(value: x, child: Text(x))).toList(),
+              onChanged: widget.busy
+                  ? null
+                  : (value) async {
+                      if (value != null) {
+                        await widget.update('POST', '/coach/preferences', {
+                          'tone': value,
+                          'inspiration': text(
+                            widget.data.coachPreferences,
+                            'inspiration',
+                            'general',
+                          ),
+                        });
+                      }
+                    },
+            ),
+          ),
+        ),
+        TypedCoach(
+          data: widget.data,
+          busy: widget.busy,
+          update: widget.update,
+          confirm: widget.confirm,
+          request: widget.request,
+        ),
+      ],
+    );
+  }
+}

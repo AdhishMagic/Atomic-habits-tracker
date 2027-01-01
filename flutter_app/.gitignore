@@ -1,0 +1,10 @@
+.dart_tool/
+.flutter-plugins*
+build/
+.idea/
+android/local.properties
+android/key.properties
+*.jks
+*.keystore
+windows/flutter/ephemeral/
+__pycache__/

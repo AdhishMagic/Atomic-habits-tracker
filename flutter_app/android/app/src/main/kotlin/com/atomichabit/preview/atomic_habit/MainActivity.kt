@@ -1,0 +1,117 @@
+package com.atomichabit.preview.atomic_habit
+
+import android.provider.Settings
+import android.text.TextUtils
+import io.flutter.embedding.android.FlutterActivity
+import io.flutter.embedding.engine.FlutterEngine
+import io.flutter.plugin.common.MethodChannel
+
+class MainActivity : FlutterActivity() {
+    override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
+        super.configureFlutterEngine(flutterEngine)
+        MethodChannel(flutterEngine.dartExecutor.binaryMessenger, FOCUS_CHANNEL)
+            .setMethodCallHandler { call, result ->
+                try {
+                    when (call.method) {
+                        "start" -> {
+                            val seconds = call.argument<Int>("seconds")
+                                ?: throw IllegalArgumentException("Timer seconds are required.")
+                            FocusTimer.start(this, seconds)
+                            result.success(null)
+                        }
+                        "stop" -> {
+                            FocusTimer.stop(this)
+                            result.success(null)
+                        }
+                        "endTime" -> result.success(FocusTimer.endTime(this))
+                        else -> result.notImplemented()
+                    }
+                } catch (error: Exception) {
+                    result.error("focus_failed", error.message, null)
+                }
+            }
+
+        MethodChannel(flutterEngine.dartExecutor.binaryMessenger, DETOX_CHANNEL)
+            .setMethodCallHandler { call, result ->
+                try {
+                    when (call.method) {
+                        "isAccessibilityEnabled" ->
+                            result.success(isDetoxAccessibilityEnabled())
+                        "openAccessibilitySettings" -> {
+                            startActivity(DetoxPreferences.accessibilitySettingsIntent())
+                            result.success(null)
+                        }
+                        "listApps" -> result.success(DetoxPreferences.launchableApps(this))
+                        "start" -> {
+                            val packages = call.argument<List<String>>("blockedPackages")
+                                ?: emptyList()
+                            val duration = call.argument<Int>("durationMinutes")
+                                ?: throw IllegalArgumentException("Detox duration is required.")
+                            require(packages.isNotEmpty()) { "Select at least one app." }
+                            require(duration in 1..180) { "Invalid detox duration." }
+                            require(isDetoxAccessibilityEnabled()) {
+                                "Enable the optional Accessibility service first."
+                            }
+                            DetoxPreferences.startSession(this, packages, duration)
+                            result.success(null)
+                        }
+                        "stop" -> {
+                            DetoxPreferences.stop(this)
+                            result.success(null)
+                        }
+                        "pause" -> {
+                            DetoxPreferences.pause(this)
+                            result.success(null)
+                        }
+                        "saveSchedule" -> {
+                            val enabled = call.argument<Boolean>("enabled") ?: false
+                            val start = call.argument<Int>("startMinute")
+                                ?: throw IllegalArgumentException("Schedule start is required.")
+                            val end = call.argument<Int>("endMinute")
+                                ?: throw IllegalArgumentException("Schedule end is required.")
+                            val packages = call.argument<List<String>>("blockedPackages")
+                                ?: emptyList()
+                            require(start in 0..1439 && end in 0..1439) {
+                                "Schedule times must be within the day."
+                            }
+                            require(!enabled || start != end) {
+                                "Choose different schedule start and end times."
+                            }
+                            require(!enabled || packages.isNotEmpty()) {
+                                "Select at least one app for the schedule."
+                            }
+                            DetoxPreferences.saveSchedule(
+                                this, enabled, start, end, packages
+                            )
+                            result.success(null)
+                        }
+                        "status" -> result.success(
+                            DetoxPreferences.status(this, isDetoxAccessibilityEnabled())
+                        )
+                        else -> result.notImplemented()
+                    }
+                } catch (error: Exception) {
+                    result.error("detox_failed", error.message, null)
+                }
+            }
+    }
+
+    private fun isDetoxAccessibilityEnabled(): Boolean {
+        val enabledServices = Settings.Secure.getString(
+            contentResolver,
+            Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES
+        ) ?: return false
+        val expected = "${packageName}/${AtomicDetoxAccessibilityService::class.java.name}"
+        val splitter = TextUtils.SimpleStringSplitter(':')
+        splitter.setString(enabledServices)
+        while (splitter.hasNext()) {
+            if (splitter.next().equals(expected, ignoreCase = true)) return true
+        }
+        return false
+    }
+
+    companion object {
+        private const val FOCUS_CHANNEL = "atomic_habit/focus"
+        private const val DETOX_CHANNEL = "atomic_habit/detox"
+    }
+}

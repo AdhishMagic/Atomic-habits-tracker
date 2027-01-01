@@ -1,6 +1,6 @@
 // Standalone Cloudflare entry point. Never deploy index.js directly: it trusts a
 // header supplied by the original hosting gateway. Only this adapter may mint it.
-import tracker from './index.js';
+import tracker,{summary} from './index.js';
 
 const SESSION='__Host-ah_session', CSRF='__Host-ah_form', OWNER='atomic-habit-cloudflare-owner-v1', TTL=7*86400;
 const encoder=new TextEncoder();
@@ -93,6 +93,58 @@ async function throttle(DB,kind){
  return !!row;
 }
 async function ownerRecord(DB){return DB.prepare('SELECT email,salt,verifier,revision FROM standalone_owner WHERE id=1').bind().first()}
+// Native clients use revocable bearer sessions, not browser cookies or forged
+// Origin/Sites identity headers. The recovery secret and owner revision bind
+// sessions to the same account while keeping browser authentication unchanged.
+const nativePrefix='/api/native/v1';
+const nativeContext=(origin,value)=>encoder.encode('atomic-habit-native-v1\0'+origin+'\0'+value);
+const nativeHash=async(secret,origin,token)=>b64(await crypto.subtle.sign('HMAC',await hkey(secret),nativeContext(origin,token)));
+const nativeToken=req=>{const m=(req.headers.get('Authorization')||'').match(/^Bearer (n1\.[A-Za-z0-9_-]{43})$/);return m&&b64(unb64(m[1].slice(3)))===m[1].slice(3)?m[1]:null};
+function nativeJson(data,status=200){return new Response(JSON.stringify(data),{status,headers:{...headers,'Content-Type':'application/json; charset=utf-8'}})}
+async function nativeBody(req){
+ if(!/^application\/json(?:;|$)/i.test(req.headers.get('Content-Type')||'')||!req.body||Number(req.headers.get('Content-Length')||0)>4096)return null;
+ const reader=req.body.getReader(),buffer=new Uint8Array(4096);let size=0;
+ try{for(;;){const {done,value}=await reader.read();if(done)break;if(size+value.length>4096){await reader.cancel();return null}buffer.set(value,size);size+=value.length}
+  const parsed=JSON.parse(new TextDecoder().decode(buffer.subarray(0,size)));return parsed&&typeof parsed==='object'&&!Array.isArray(parsed)?parsed:null
+ }catch{return null}finally{reader.releaseLock()}
+}
+async function nativeApi(req,env,url,secret,owner){
+ // A browser request must continue through the cookie/CSRF path. No CORS or
+ // cookies are accepted here; native authentication never creates web cookies.
+ if(req.headers.has('Origin')||req.headers.has('Cookie')||req.headers.has('Sec-Fetch-Site'))return json('Native client required.',403);
+ const DB=env.DB,path=url.pathname.slice(nativePrefix.length),now=Math.floor(Date.now()/1000);
+ if(path==='/login'){
+  if(req.method!=='POST')return json('Method not allowed.',405);
+  const body=await nativeBody(req);
+  if(!body||typeof body.email!=='string'||typeof body.password!=='string'||body.email.length>254||body.password.length>128)return json('Invalid login body.',400);
+  if(!await throttle(DB,'login'))return json('Too many attempts. Try again in 10 minutes.',429);
+  if(!owner||canonicalEmail(body.email)!==owner.email||!await verifyPassword(secret,body.password,owner))return json('Incorrect email or password.',401);
+  const token='n1.'+randomToken(),expiry=now+TTL;
+  await DB.batch([DB.prepare('DELETE FROM standalone_sessions WHERE expires_at<=?').bind(now),DB.prepare('INSERT INTO standalone_sessions(token_hash,revision,expires_at) VALUES(?,?,?)').bind(await nativeHash(secret,url.origin,token),owner.revision,expiry),DB.prepare('DELETE FROM standalone_auth_attempts WHERE kind=?').bind('login')]);
+  return nativeJson({access_token:token,token_type:'Bearer',expires_at:expiry});
+ }
+ const token=nativeToken(req);
+ if(!owner||!token)return json('Sign in required.',401);
+ const hash=await nativeHash(secret,url.origin,token);
+ if(!await DB.prepare('SELECT 1 FROM standalone_sessions WHERE token_hash=? AND revision=? AND expires_at>?').bind(hash,owner.revision,now).first())return json('Sign in required.',401);
+ if(path==='/logout'){
+  if(req.method!=='POST')return json('Method not allowed.',405);
+  await DB.prepare('DELETE FROM standalone_sessions WHERE token_hash=?').bind(hash).run();
+  return nativeJson({signed_out:true});
+ }
+ // Only existing tracker API routes are forwarded, never login/recovery pages,
+ // downloads, gateway internals, connector routes or any arbitrary destination.
+ if(!path.startsWith('/tracker/'))return json('Not found.',404);
+ const route='/api/'+path.slice('/tracker/'.length);
+ if(!/^\/api\/(?:state|tasks(?:\/[^/]+(?:\/(?:history|subtasks|restore|checkin))?)?|projects(?:\/[^/]+)?|subtasks\/[^/]+|checkin|coach\/(?:name|profile|preferences)|research|archive\/(?:status|export|confirm)|analytics\/export|import\/(?:preview|apply)|recovery\/purge)$/.test(route))return json('Not found.',404);
+ const target=new URL(url);target.pathname=route;
+ const clean=new Headers(req.headers);clean.delete('Authorization');
+ // Explicitly remove every incoming gateway identity even for native requests.
+ for(const name of [...clean.keys()])if(name.toLowerCase().startsWith('oai-'))clean.delete(name);
+ const args={method:req.method,headers:clean,...(['GET','HEAD'].includes(req.method)?{}:{body:req.body,duplex:'half'})};
+ const result=await tracker.fetch(privateRequest(new Request(target,args)),env);
+ return new Response(result.body,{status:result.status,headers:{...Object.fromEntries(result.headers),...headers}});
+}
 function loginPage(next,mode='login',error='',status=200){
  const token=randomToken(),logout=mode==='logout',setup=mode==='setup';
  const title=logout?'Sign out':setup?'Set up your account':'Atomic Habit';
@@ -120,6 +172,18 @@ export default {async fetch(req,env){
  if(!env.DB)return json('Database binding not configured.',503);
  let owner;
  try{owner=await ownerRecord(env.DB)}catch{return response('Private login is being initialized. Try again shortly.',503)}
+ // Separate scoped secret; cannot authenticate as the owner or mutate data.
+ // Unconfigured summary integration remains unavailable.
+ if(path==='/api/service/v1/summary'){
+  if(req.method!=='GET')return json('Method not allowed.',405);
+  const service=typeof env.TRACKER_SUMMARY_KEY==='string'?env.TRACKER_SUMMARY_KEY.trim():'';
+  if(!service||!keyPattern.test(service)||b64(unb64(service))!==service||service===secret)return json('Summary integration unavailable.',503);
+  if(!owner||req.headers.has('Origin')||req.headers.has('Cookie'))return json('Unauthorized.',401);
+  const match=(req.headers.get('Authorization')||'').match(/^Bearer ([A-Za-z0-9_-]{43})$/);
+  if(!match||!await verifyKey(match[1],service))return json('Unauthorized.',401);
+  return nativeJson(await summary(env.DB,OWNER));
+ }
+ if(path===nativePrefix||path.startsWith(nativePrefix+'/'))return nativeApi(req,env,url,secret,owner);
  if(path==='/login'||path==='/setup'){
   const mode=path.slice(1);
   if(req.method==='GET')return loginPage(nextPath(url.searchParams.get('next'),url.origin),mode==='login'&&!owner?'setup':mode);
