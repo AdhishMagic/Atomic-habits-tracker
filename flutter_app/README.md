@@ -76,13 +76,16 @@ the published app has been checked.
 
 ## Release status and remaining verification
 Feature code and focused tests are present, but this is not a production release.
-CI run [53103699066](https://github.com/AdhishMagic/Atomic-habits-tracker/actions/runs/53103699066)
-passed Flutter analysis/tests, the web/API regression suite, the Android debug
-build, and the Windows runner/installer/portable ZIP build from one commit. Its
-APK is debug-signed and is not a production release. The staging deployment and
-CRUD/sync workflow has not yet been run. No physical Android device is attached;
-notification delivery, lock-screen focus, detox, voice permissions, and
-real-device installation remain unverified.
+CI run [53116401640](https://github.com/AdhishMagic/Atomic-habits-tracker/actions/runs/53116401640)
+passed Flutter analysis/tests, the web/API regression suite, the Android
+release-signing guard, Android debug APK build, and Windows runner/installer/
+portable ZIP build from one commit. The APK is debug-signed, not a production
+release. Staging run [53116118870](https://github.com/AdhishMagic/Atomic-habits-tracker/actions/runs/53116118870)
+stopped before Cloudflare API access because `TRACKER_STAGING_ACCESS_KEY` was
+not configured; it created no staging resources and skipped CRUD/sync tests.
+No physical Android device is attached; notification delivery, lock-screen
+focus, detox, voice permissions, and real-device installation remain
+unverified.
 
 The signing audit found no keystore or private-key exposure in tracked files or
 local history. The repository has no production certificate/keystore, and the
@@ -117,8 +120,9 @@ v1.6.0 rollback until all gates pass.
 
 ## Validation in this migration workspace
 On Flutter 3.50.4 / Dart 3.14.4, `flutter pub get`, formatting, `flutter analyze`
-(no issues), and `flutter test` passed locally before the staging URL/signing
-guard changes. Re-run them after those changes. The Windows development machine
-has no Android SDK or Visual Studio Desktop C++ workload; no physical Android
-device is attached. Staging Worker provisioning and cross-client tests require
-the GitHub staging environment's credentials and test account.
+(no issues), and `flutter test` passed locally after the staging URL/signing
+guard changes. The full Node regression suite and staging script syntax checks
+also passed. The Windows development machine has no Android SDK or Visual
+Studio Desktop C++ workload; no physical Android device is attached. Staging
+Worker provisioning and cross-client tests require the GitHub staging
+environment's credentials and test account.
