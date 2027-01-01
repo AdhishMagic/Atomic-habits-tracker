@@ -1,5 +1,9 @@
 package com.atomichabit.preview.atomic_habit
 
+import android.app.KeyguardManager
+import android.app.NotificationManager
+import android.content.Context
+import android.os.Build
 import android.provider.Settings
 import android.text.TextUtils
 import io.flutter.embedding.android.FlutterActivity
@@ -28,6 +32,29 @@ class MainActivity : FlutterActivity() {
                     }
                 } catch (error: Exception) {
                     result.error("focus_failed", error.message, null)
+                }
+            }
+
+        MethodChannel(flutterEngine.dartExecutor.binaryMessenger, CALLS_CHANNEL)
+            .setMethodCallHandler { call, result ->
+                try {
+                    when (call.method) {
+                        "canUseFullScreenIntent" -> {
+                            val allowed =
+                                Build.VERSION.SDK_INT < Build.VERSION_CODES.UPSIDE_DOWN_CAKE ||
+                                    (getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager)
+                                        .canUseFullScreenIntent()
+                            result.success(allowed)
+                        }
+                        "isDeviceLocked" -> {
+                            val keyguard =
+                                getSystemService(Context.KEYGUARD_SERVICE) as KeyguardManager
+                            result.success(keyguard.isKeyguardLocked)
+                        }
+                        else -> result.notImplemented()
+                    }
+                } catch (error: Exception) {
+                    result.error("calls_failed", error.message, null)
                 }
             }
 
@@ -112,6 +139,7 @@ class MainActivity : FlutterActivity() {
 
     companion object {
         private const val FOCUS_CHANNEL = "atomic_habit/focus"
+        private const val CALLS_CHANNEL = "atomic_habit/calls"
         private const val DETOX_CHANNEL = "atomic_habit/detox"
     }
 }

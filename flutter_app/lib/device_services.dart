@@ -14,18 +14,27 @@ import 'models.dart';
 
 const focusPlatform = MethodChannel('atomic_habit/focus');
 const detoxPlatform = MethodChannel('atomic_habit/detox');
+const callsPlatform = MethodChannel('atomic_habit/calls');
 
 class DeviceServices {
   static const _enabledKey = 'atomic_habit_call_reminders_enabled';
+  static const _fullScreenEnabledKey = 'atomic_habit_full_screen_calls_enabled';
   static const _scheduledKey = 'atomic_habit_call_reminders_scheduled';
+  static const _scheduledFullScreenKey =
+      'atomic_habit_call_reminders_full_screen';
   static const _receiptsKey = 'atomic_habit_call_reminders_receipts';
   final FlutterLocalNotificationsPlugin _notifications;
   final SharedPreferencesAsync _preferences;
   Future<void>? _initializing;
   String? initializationError;
   bool callRemindersEnabled = false;
+  bool fullScreenCallsEnabled = false;
+  bool? _deviceLocked;
   void Function(String callKey)? _onIncomingCall;
   String? _pendingCallKey;
+
+  bool get supportsFullScreenCalls => !kIsWeb && Platform.isAndroid;
+  bool get deviceLocked => supportsFullScreenCalls && _deviceLocked != false;
 
   set onIncomingCall(void Function(String callKey)? callback) {
     _onIncomingCall = callback;
@@ -51,6 +60,8 @@ class DeviceServices {
     final zone = await FlutterTimezone.getLocalTimezone();
     tz.setLocalLocation(tz.getLocation(zone.identifier));
     callRemindersEnabled = await _preferences.getBool(_enabledKey) ?? false;
+    fullScreenCallsEnabled =
+        await _preferences.getBool(_fullScreenEnabledKey) ?? false;
     final windows = WindowsInitializationSettings(
       appName: 'Spidey Tracker',
       appUserModelId: 'AtomicHabit.Tracker.Preview',
@@ -72,6 +83,7 @@ class DeviceServices {
     if (launch?.didNotificationLaunchApp == true && payload != null) {
       _handlePayload(payload);
     }
+    await refreshDeviceLockState();
   }
 
   Future<bool> enableCallReminders(bool enabled) async {
@@ -91,6 +103,54 @@ class DeviceServices {
         >()
         ?.requestNotificationsPermission();
     return allowed == true;
+  }
+
+  Future<void> setFullScreenCallsEnabled(bool enabled) async {
+    await initialize();
+    if (enabled && !supportsFullScreenCalls) {
+      throw UnsupportedError(
+        'Full-screen calls are only available on Android.',
+      );
+    }
+    fullScreenCallsEnabled = enabled;
+    await _preferences.setBool(_fullScreenEnabledKey, enabled);
+  }
+
+  Future<bool> canUseFullScreenIntent() async {
+    await initialize();
+    if (!supportsFullScreenCalls) return false;
+    return AndroidDeviceFeatures().canUseFullScreenIntent();
+  }
+
+  Future<bool> requestFullScreenIntentPermission() async {
+    await initialize();
+    if (!supportsFullScreenCalls) return false;
+    final androidNotifications = _notifications
+        .resolvePlatformSpecificImplementation<
+          AndroidFlutterLocalNotificationsPlugin
+        >();
+    if (androidNotifications == null) {
+      throw StateError('Android notification permissions are unavailable.');
+    }
+    final granted = await androidNotifications
+        .requestFullScreenIntentPermission();
+    if (granted != null) return granted;
+    return canUseFullScreenIntent();
+  }
+
+  Future<bool> refreshDeviceLockState() async {
+    if (!supportsFullScreenCalls) {
+      _deviceLocked = false;
+      return false;
+    }
+    _deviceLocked = null;
+    final locked = await AndroidDeviceFeatures().isDeviceLocked();
+    _deviceLocked = locked;
+    return locked;
+  }
+
+  void obscureDeviceLockState() {
+    if (supportsFullScreenCalls) _deviceLocked = null;
   }
 
   Future<void> scheduleFocusCompletion(DateTime end) async {
@@ -120,6 +180,17 @@ class DeviceServices {
     await initialize();
     final previous = await _readStringMap(_scheduledKey);
     final receipts = await _readIntMap(_receiptsKey);
+    var fullScreenIntent = false;
+    if (supportsFullScreenCalls &&
+        callRemindersEnabled &&
+        fullScreenCallsEnabled) {
+      fullScreenIntent = shouldUseFullScreenIntent(
+        optedIn: fullScreenCallsEnabled,
+        permissionGranted: await canUseFullScreenIntent(),
+      );
+    }
+    final fullScreenModeChanged =
+        await _preferences.getBool(_scheduledFullScreenKey) != fullScreenIntent;
     final now = DateTime.now();
     final candidates = <({String key, DateTime at})>[];
     if (callRemindersEnabled) {
@@ -148,7 +219,7 @@ class DeviceServices {
     for (final item in rows) {
       final id = stableNotificationId(item.key);
       next[item.key] = id;
-      if (previous[item.key] == id) continue;
+      if (previous[item.key] == id && !fullScreenModeChanged) continue;
       await _notifications.zonedSchedule(
         id: id,
         title: '$coachName is calling',
@@ -157,7 +228,7 @@ class DeviceServices {
           item.at.isBefore(now) ? now.add(const Duration(seconds: 2)) : item.at,
           tz.local,
         ),
-        notificationDetails: const NotificationDetails(
+        notificationDetails: NotificationDetails(
           android: AndroidNotificationDetails(
             'atomic_habit_accountability',
             'Accountability reminders',
@@ -165,9 +236,12 @@ class DeviceServices {
                 'Optional reminders for open tasks past their due time.',
             importance: Importance.high,
             priority: Priority.high,
-            category: AndroidNotificationCategory.reminder,
+            category: fullScreenIntent
+                ? AndroidNotificationCategory.call
+                : AndroidNotificationCategory.reminder,
             visibility: NotificationVisibility.private,
             icon: 'ic_stat_notification',
+            fullScreenIntent: fullScreenIntent,
           ),
         ),
         androidScheduleMode: AndroidScheduleMode.inexactAllowWhileIdle,
@@ -180,6 +254,7 @@ class DeviceServices {
       }
     }
     await _preferences.setString(_scheduledKey, jsonEncode(next));
+    await _preferences.setBool(_scheduledFullScreenKey, fullScreenIntent);
   }
 
   Future<void> markCallSeen(String key) async {
@@ -234,6 +309,11 @@ int stableNotificationId(String value) {
   }
   return hash == 0 ? 1 : hash;
 }
+
+bool shouldUseFullScreenIntent({
+  required bool optedIn,
+  required bool permissionGranted,
+}) => optedIn && permissionGranted;
 
 class DetoxApp {
   final String packageName;
@@ -302,6 +382,26 @@ class AndroidDeviceFeatures {
 
   Future<void> pauseDetox() async {
     if (_isAndroid) await detoxPlatform.invokeMethod<void>('pause');
+  }
+
+  Future<bool> canUseFullScreenIntent() async {
+    if (!_isAndroid) return false;
+    final allowed = await callsPlatform.invokeMethod<bool>(
+      'canUseFullScreenIntent',
+    );
+    if (allowed == null) {
+      throw StateError('Android full-screen intent status is unavailable.');
+    }
+    return allowed;
+  }
+
+  Future<bool> isDeviceLocked() async {
+    if (!_isAndroid) return false;
+    final locked = await callsPlatform.invokeMethod<bool>('isDeviceLocked');
+    if (locked == null) {
+      throw StateError('Android lock-screen status is unavailable.');
+    }
+    return locked;
   }
 
   Future<void> saveDetoxSchedule({

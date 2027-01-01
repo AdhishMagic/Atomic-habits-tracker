@@ -90,6 +90,7 @@ class _WorkspaceState extends State<Workspace> with WidgetsBindingObserver {
   final password = TextEditingController();
   bool visible = false;
   String? deviceError;
+  String? _pendingCallKey;
   final pages = const [
     'Today',
     'Tasks',
@@ -112,11 +113,7 @@ class _WorkspaceState extends State<Workspace> with WidgetsBindingObserver {
     WidgetsBinding.instance.addObserver(this);
     final devices = widget.devices;
     if (devices != null) {
-      devices.onIncomingCall = (key) {
-        WidgetsBinding.instance.addPostFrameCallback((_) {
-          if (mounted) unawaited(_openCall(key));
-        });
-      };
+      devices.onIncomingCall = _handleIncomingCall;
       deviceError = devices.initializationError;
     }
     _restore();
@@ -137,7 +134,56 @@ class _WorkspaceState extends State<Workspace> with WidgetsBindingObserver {
 
   @override
   void didChangeAppLifecycleState(AppLifecycleState next) {
-    if (next == AppLifecycleState.resumed && signedIn && !busy) refresh();
+    if (next == AppLifecycleState.inactive ||
+        next == AppLifecycleState.paused) {
+      final devices = widget.devices;
+      if (devices?.supportsFullScreenCalls == true) {
+        devices!.obscureDeviceLockState();
+        if (mounted) setState(() {});
+      }
+      return;
+    }
+    if (next == AppLifecycleState.resumed) unawaited(_handleResume());
+  }
+
+  Future<void> _handleResume() async {
+    final devices = widget.devices;
+    await _refreshPrivacyLockState();
+    if (!mounted) return;
+    if (!(devices?.deviceLocked ?? false) && signedIn && !busy) {
+      await refresh();
+    }
+  }
+
+  Future<void> _refreshPrivacyLockState() async {
+    try {
+      await widget.devices?.refreshDeviceLockState();
+    } catch (_) {
+      deviceError =
+          'Android lock status could not be checked. Private data stays hidden.';
+    }
+    if (!mounted) return;
+    setState(() {});
+  }
+
+  void _handleIncomingCall(String key) {
+    _pendingCallKey = key;
+    final devices = widget.devices;
+    if (devices?.supportsFullScreenCalls == true) {
+      devices!.obscureDeviceLockState();
+      if (mounted) setState(() {});
+      unawaited(_refreshPrivacyLockState());
+    }
+    _openPendingCall();
+  }
+
+  void _openPendingCall() {
+    final key = _pendingCallKey;
+    if (key == null || busy || !signedIn || state == null || !mounted) return;
+    _pendingCallKey = null;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) unawaited(_openCall(key));
+    });
   }
 
   void setFailure(Object e) {
@@ -162,7 +208,10 @@ class _WorkspaceState extends State<Workspace> with WidgetsBindingObserver {
     } catch (e) {
       setFailure(e);
     }
-    if (mounted) setState(() => busy = false);
+    if (mounted) {
+      setState(() => busy = false);
+      _openPendingCall();
+    }
   }
 
   Future<void> signIn() async {
@@ -180,7 +229,10 @@ class _WorkspaceState extends State<Workspace> with WidgetsBindingObserver {
     } catch (e) {
       setFailure(e);
     } finally {
-      if (mounted) setState(() => busy = false);
+      if (mounted) {
+        setState(() => busy = false);
+        _openPendingCall();
+      }
     }
   }
 
@@ -196,7 +248,10 @@ class _WorkspaceState extends State<Workspace> with WidgetsBindingObserver {
     } catch (e) {
       setFailure(e);
     } finally {
-      if (mounted) setState(() => busy = false);
+      if (mounted) {
+        setState(() => busy = false);
+        _openPendingCall();
+      }
     }
   }
 
@@ -236,6 +291,7 @@ class _WorkspaceState extends State<Workspace> with WidgetsBindingObserver {
     } catch (e) {
       deviceError = 'Could not cancel local reminders during sign-out: $e';
     } finally {
+      _pendingCallKey = null;
       if (mounted) {
         setState(() {
           signedIn = false;
@@ -276,6 +332,7 @@ class _WorkspaceState extends State<Workspace> with WidgetsBindingObserver {
         ),
       ),
     );
+    await _handleResume();
   }
 
   Future<void> _openReminderSettings() async {
@@ -848,6 +905,42 @@ class _WorkspaceState extends State<Workspace> with WidgetsBindingObserver {
 
   @override
   Widget build(BuildContext context) {
+    if (widget.devices?.deviceLocked ?? false) {
+      return Scaffold(
+        body: SafeArea(
+          child: Center(
+            child: Padding(
+              padding: const EdgeInsets.all(24),
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  const Icon(Icons.lock_outline, size: 48, color: ice),
+                  const SizedBox(height: 16),
+                  const Text(
+                    'Your tasks stay private while your phone is locked.',
+                    textAlign: TextAlign.center,
+                    style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold),
+                  ),
+                  if (deviceError != null) ...[
+                    const SizedBox(height: 8),
+                    Text(
+                      deviceError!,
+                      textAlign: TextAlign.center,
+                      style: const TextStyle(color: Colors.redAccent),
+                    ),
+                  ],
+                  const SizedBox(height: 12),
+                  OutlinedButton(
+                    onPressed: () => unawaited(_handleResume()),
+                    child: const Text('Check lock status'),
+                  ),
+                ],
+              ),
+            ),
+          ),
+        ),
+      );
+    }
     if (!signedIn) return Scaffold(body: loginView());
     return LayoutBuilder(
       builder: (context, box) {

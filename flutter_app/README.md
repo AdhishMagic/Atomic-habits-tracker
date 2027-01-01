@@ -25,6 +25,12 @@ existing Cloudflare website and production D1 remain unchanged.
   shared-account task state, local focus timer with an Android lock-screen
   countdown, and opt-in Android digital detox. Detox uses only selected
   foreground package names, never screen contents or keystrokes.
+- Android full-screen calls are separately opt-in. Special App Access opens
+  only after a user tap; without permission, reminders remain private
+  notifications. The lock-screen call UI offers Answer and Decline without
+  task details, and spoken coaching waits until unlock. Android may suppress
+  scheduled notifications after force-stop or due to manufacturer battery
+  restrictions; the app does not bypass those limits.
 - Original crimson/navy geometric web motif and matching native layout; no
   character artwork or Java/Go WebView wrapper is used.
 - Flutter-specific CI workflow builds Android on Ubuntu and Windows from the
