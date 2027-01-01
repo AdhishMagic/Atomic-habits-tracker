@@ -38,7 +38,7 @@ async function formPost(path, values, existingCookie = '') {
   const html = await page.text();
   const csrf = html.match(/name="csrf" value="([^"]+)"/)?.[1];
   if (!csrf) throw new Error(`Staging form ${path} has no CSRF token.`);
-  const csrfCookie = cookiePair(page, '__Host-ah_csrf');
+  const csrfCookie = cookiePair(page, '__Host-ah_form');
   return fetch(`${origin}${path}`, {
     method: 'POST',
     headers: {
@@ -50,6 +50,25 @@ async function formPost(path, values, existingCookie = '') {
     redirect: 'manual',
   });
 }
+
+const loginPage = await fetch(`${origin}/login`, { redirect: 'manual' });
+assert.equal(loginPage.status, 200, 'Staging login/setup page was unavailable.');
+assert.match(
+  loginPage.headers.get('content-type') ?? '',
+  /^text\/html\b/,
+  'Staging login/setup page did not return HTML.',
+);
+const loginHtml = await loginPage.text();
+assert.match(
+  loginHtml,
+  /<form method="post" action="\/(?:login|setup)">/,
+  'Staging did not serve the expected login/setup form.',
+);
+assert.match(
+  loginHtml,
+  /<input id="email" type="email" name="email"/,
+  'Staging login/setup form did not contain its email field.',
+);
 
 async function loginNative(client) {
   const response = await fetch(`${origin}/api/native/v1/login`, {

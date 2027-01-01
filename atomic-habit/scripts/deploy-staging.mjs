@@ -141,22 +141,33 @@ try {
     true,
   );
 
-  const url = `https://${workerName}.balaadhish-cbe.workers.dev/`;
-  let reachable = false;
+  const url = `https://${workerName}.balaadhish-cbe.workers.dev`;
+  let loginReady = false;
   for (let attempt = 0; attempt < 12; attempt += 1) {
     try {
-      const response = await fetch(url, { redirect: 'manual' });
-      if (response.status === 200) {
-        reachable = true;
-        break;
+      const response = await fetch(`${url}/login`, { redirect: 'manual' });
+      if (
+        response.status === 200 &&
+        response.headers.get('content-type')?.startsWith('text/html')
+      ) {
+        const html = await response.text();
+        if (
+          /<form method="post" action="\/(?:login|setup)">/.test(html) &&
+          /<input id="email" type="email" name="email"/.test(html)
+        ) {
+          loginReady = true;
+          break;
+        }
       }
     } catch {
       // Worker propagation can lag briefly after deployment.
     }
     await delay(5000);
   }
-  if (!reachable) throw new Error('Staging Worker did not become reachable over HTTPS.');
-  console.log(`Staging Worker is reachable at ${url}`);
+  if (!loginReady) {
+    throw new Error('Staging Worker did not serve the expected HTTPS login/setup page.');
+  }
+  console.log(`Staging login/setup page is ready at ${url}/login`);
 } finally {
   if (generatedConfig) unlinkSync(generatedConfigPath);
 }
