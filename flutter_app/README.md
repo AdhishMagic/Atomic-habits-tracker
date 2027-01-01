@@ -2,8 +2,8 @@
 This is **not** the feature-complete release and must not replace the current
 v1.6.0 Cloudflare production download. The Dart UI uses Flutter widgets, not
 WebView/WebView2. Preview Android gets a separate ID so the installed app is
-not overwritten. The existing Cloudflare website is the sole production data
-source. Test in an isolated D1 database before deployment.
+not overwritten. Preview builds use the isolated staging Worker and D1; the
+existing Cloudflare website and production D1 remain unchanged.
 
 ## Implemented in this work
 - New versioned native login/logout API with separate revocable tokens,
@@ -30,6 +30,28 @@ source. Test in an isolated D1 database before deployment.
 - Flutter-specific CI workflow builds Android on Ubuntu and Windows from the
   same commit; it is configured to run for Flutter changes.
 
+## Isolated staging
+The preview API defaults to
+`https://atomic-habit-tracker-staging.balaadhish-cbe.workers.dev`. CI passes
+that URL explicitly with `TRACKER_API_BASE_URL`; production builds must pass
+the production HTTPS origin explicitly. The client rejects non-HTTPS API
+origins.
+
+Deploy staging only by manually dispatching **Deploy isolated Flutter staging
+API** on `flutter-migration`. The workflow creates or reuses only
+`atomic-habit-tracker-staging` D1 and deploys only the separate
+`atomic-habit-tracker-staging` Worker. Configure the repository's `staging`
+GitHub Environment with a unique 43-character base64url
+`TRACKER_STAGING_ACCESS_KEY`; the workflow also requires the existing
+`CLOUDFLARE_API_TOKEN` Actions secret and test-only
+`TRACKER_STAGING_TEST_EMAIL` (`@example.test`) /
+`TRACKER_STAGING_TEST_PASSWORD` secrets. The workflow initializes only that
+staging test owner, then runs web-session and two independent native-session
+CRUD/sync checks against the staging Worker. These are API-level client tests,
+not physical-device or native UI tests. The staging recovery key must be
+different from the production key. Never enter production credentials or
+personal data into staging.
+
 ## Run on the Windows development machine
 Use the already-installed Flutter 3.50.4 stable SDK, Visual Studio with Desktop
 development with C++, Android SDK and JDK, then:
@@ -42,28 +64,37 @@ dart format lib test
 flutter analyze
 flutter test
 flutter run -d windows
-flutter build apk --debug
-flutter build windows --release
+flutter build apk --debug --dart-define=TRACKER_API_BASE_URL=https://atomic-habit-tracker-staging.balaadhish-cbe.workers.dev
+flutter build windows --release --dart-define=TRACKER_API_BASE_URL=https://atomic-habit-tracker-staging.balaadhish-cbe.workers.dev
 ```
-The production Worker needs the new native API before sign-in with the Flutter
-client will succeed. Do not deploy partial code or alter existing download links
-without the remaining release tests and user authorization.
+Android release builds require all four environment values
+`ANDROID_KEYSTORE_PATH`, `ANDROID_KEYSTORE_PASSWORD`, `ANDROID_KEY_ALIAS`, and
+`ANDROID_KEY_PASSWORD`. The release variant deliberately refuses to fall back
+to the debug key. Supply the original production identity from a secure
+credential store; do not generate a replacement until its compatibility with
+the published app has been checked.
 
 ## Release status and remaining verification
 Feature code and focused tests are present, but this is not a production release.
-Android SDK and Visual Studio C++ build tools are unavailable on the current
-Windows development machine, and no Android device is attached. Therefore the
-Android/Windows runner builds, installer and portable ZIP, signature checks,
-locked-screen/background behavior, voice permissions, and live cross-device
-smoke test remain unverified. A GitHub Actions run must build both platform
-artifacts from the same commit before they can be reported as available.
+CI run [53103699066](https://github.com/AdhishMagic/Atomic-habits-tracker/actions/runs/53103699066)
+passed Flutter analysis/tests, the web/API regression suite, the Android debug
+build, and the Windows runner/installer/portable ZIP build from one commit. Its
+APK is debug-signed and is not a production release. The staging deployment and
+CRUD/sync workflow has not yet been run. No physical Android device is attached;
+notification delivery, lock-screen focus, detox, voice permissions, and
+real-device installation remain unverified.
 
-The current CI APK is explicitly a debug-signature test artifact, not a
-production-signed APK. A release-signing identity has not been supplied through
-GitHub secrets, and no production signature should be fabricated or replaced.
-Windows installers/ZIPs must package the complete Flutter Release directory.
-Keep the existing v1.6.0 release and Cloudflare download links unchanged until
-all CI, signing, install, and device release gates pass.
+The signing audit found no keystore or private-key exposure in tracked files or
+local history. The repository has no production certificate/keystore, and the
+published APK certificate has not been confirmed against a recoverable key.
+The legacy Android app ID is `com.atomichabit.personal`, while this preview is
+`com.atomichabit.preview.atomic_habit`; this build cannot upgrade the installed
+legacy app until package identity and its original signing certificate are
+verified and deliberately aligned.
+Gradle now blocks Android release builds unless an explicit keystore is supplied
+and never uses the debug key for release. Preserve v1.6.0 and its Cloudflare
+download links until isolated staging tests, certificate identity verification,
+signed release builds, and real-device checks pass.
 
 ## API (existing Cloudflare Workers/D1 only)
 - POST /api/native/v1/login {email,password} -> access_token, expires_at (Unix seconds).
@@ -78,14 +109,16 @@ The web cookie/CSRF flow remains independent. Never put secrets in GitHub,
 Flutter assets, source code, logs, or chat.
 
 ## Release proof
-CI on changes under flutter_app/** must compile both targets from the same commit.
-Test actual visual behavior, voice/permissions, and a disposable task created on
-one client and visible on the other and web. Verify release signature, real phone
-installation/Play Protect and Windows install separately. Keep v1.6.0 rollback.
+Verify a disposable staging-only account can log in, log out, create/read/update/
+delete tasks, and synchronize across Android, Windows, and web. Test actual
+visual behavior, voice/permissions, Android focus/countdown and opt-in detox,
+Windows installation, and the signing certificate on actual devices. Keep
+v1.6.0 rollback until all gates pass.
 
 ## Validation in this migration workspace
-On Flutter 3.50.4 / Dart 3.14.4, `dart format`, `flutter analyze` (no issues),
-`flutter pub get`, and `flutter test` (all tests passed) have been run.
-`flutter doctor -v` reports that the Android SDK and Visual Studio Desktop C++
-workload are not installed. No signed release APK, Windows installer/ZIP,
-actual-device test, or live cross-device production test has been verified.
+On Flutter 3.50.4 / Dart 3.14.4, `flutter pub get`, formatting, `flutter analyze`
+(no issues), and `flutter test` passed locally before the staging URL/signing
+guard changes. Re-run them after those changes. The Windows development machine
+has no Android SDK or Visual Studio Desktop C++ workload; no physical Android
+device is attached. Staging Worker provisioning and cross-client tests require
+the GitHub staging environment's credentials and test account.

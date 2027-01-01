@@ -35,16 +35,40 @@ abstract class TrackerApi {
 }
 
 class CloudflareApi implements TrackerApi {
-  static const _host = 'atomic-habit-tracker.balaadhish-cbe.workers.dev';
+  static const _configuredApiBaseUrl = String.fromEnvironment(
+    'TRACKER_API_BASE_URL',
+    defaultValue:
+        'https://atomic-habit-tracker-staging.balaadhish-cbe.workers.dev',
+  );
   static const _storageKey = 'atomic_habit_native_session_v1';
+  final Uri _baseUri;
   final FlutterSecureStorage _storage;
   final HttpClient _http;
   String? _token;
-  CloudflareApi({FlutterSecureStorage? storage, HttpClient? http})
-    : _storage = storage ?? const FlutterSecureStorage(),
+  CloudflareApi({FlutterSecureStorage? storage, HttpClient? http, Uri? baseUri})
+    : _baseUri = _validateBaseUri(baseUri ?? Uri.parse(_configuredApiBaseUrl)),
+      _storage = storage ?? const FlutterSecureStorage(),
       _http =
           http ??
           (HttpClient()..connectionTimeout = const Duration(seconds: 15));
+
+  static Uri _validateBaseUri(Uri uri) {
+    if (uri.scheme != 'https' ||
+        uri.host.isEmpty ||
+        uri.userInfo.isNotEmpty ||
+        (uri.path.isNotEmpty && uri.path != '/') ||
+        uri.hasQuery ||
+        uri.hasFragment) {
+      throw ArgumentError.value(
+        uri,
+        'baseUri',
+        'Must be an HTTPS origin without credentials, path, query, or fragment',
+      );
+    }
+    return uri;
+  }
+
+  Uri get baseUri => _baseUri;
 
   @override
   Future<bool> restoreSession() async {
@@ -105,7 +129,7 @@ class CloudflareApi implements TrackerApi {
       throw const ApiException(401, 'Please sign in again.');
     }
     final req = await _http
-        .openUrl(method, Uri.https(_host, path))
+        .openUrl(method, _baseUri.resolve(path))
         .timeout(const Duration(seconds: 20));
     req.followRedirects = false;
     req.headers.set(HttpHeaders.acceptHeader, '*/*');
@@ -163,7 +187,7 @@ class CloudflareApi implements TrackerApi {
     if (authenticated && _token == null) {
       throw const ApiException(401, 'Please sign in again.');
     }
-    final uri = Uri.https(_host, path);
+    final uri = _baseUri.resolve(path);
     final req = await _http
         .openUrl(method, uri)
         .timeout(const Duration(seconds: 20));

@@ -1,0 +1,16 @@
+{
+  "name": "atomic-habit-tracker-staging",
+  "main": "worker/cloudflare.js",
+  "compatibility_date": "2026-12-30",
+  "workers_dev": true,
+  "preview_urls": false,
+  "keep_vars": true,
+  "d1_databases": [
+    {
+      "binding": "DB",
+      "database_name": "atomic-habit-tracker-staging",
+      "migrations_dir": "drizzle",
+      "database_id": "__STAGING_D1_DATABASE_ID__"
+    }
+  ]
+}

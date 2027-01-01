@@ -6,18 +6,26 @@ on:
       - 'atomic-habit/worker/**'
       - 'atomic-habit/scripts/test-mobile.mjs'
       - 'atomic-habit/scripts/test-cloudflare.mjs'
+      - 'atomic-habit/scripts/deploy-staging.mjs'
+      - 'atomic-habit/scripts/test-staging-native.mjs'
+      - 'atomic-habit/wrangler.staging.jsonc'
       - 'atomic-habit/package.json'
       - 'atomic-habit/package-lock.json'
       - '.github/workflows/flutter.yml'
+      - '.github/workflows/staging.yml'
   pull_request:
     paths:
       - 'flutter_app/**'
       - 'atomic-habit/worker/**'
       - 'atomic-habit/scripts/test-mobile.mjs'
       - 'atomic-habit/scripts/test-cloudflare.mjs'
+      - 'atomic-habit/scripts/deploy-staging.mjs'
+      - 'atomic-habit/scripts/test-staging-native.mjs'
+      - 'atomic-habit/wrangler.staging.jsonc'
       - 'atomic-habit/package.json'
       - 'atomic-habit/package-lock.json'
       - '.github/workflows/flutter.yml'
+      - '.github/workflows/staging.yml'
   workflow_dispatch:
 permissions:
   contents: read
@@ -46,6 +54,8 @@ jobs:
         working-directory: atomic-habit
         run: |
           npm ci
+          node --check scripts/deploy-staging.mjs
+          node --check scripts/test-staging-native.mjs
           npm run test:all
       - uses: actions/setup-python@v5
         with:
@@ -65,12 +75,24 @@ jobs:
       - run: dart format --output=none --set-exit-if-changed lib test
       - run: flutter analyze
       - run: flutter test
+      - name: Verify Android release cannot fall back to debug signing
+        if: matrix.target == 'android'
+        shell: bash
+        run: |
+          set +e
+          output=$(cd android && ./gradlew :app:assembleRelease --dry-run 2>&1)
+          status=$?
+          set -e
+          if [ "$status" -eq 0 ] || ! grep -Fq "Android release builds require the existing production keystore" <<<"$output"; then
+            printf '%s\n' "$output"
+            exit 1
+          fi
       - name: Build Android CI APK (debug signature)
         if: matrix.target == 'android'
-        run: flutter build apk --debug
+        run: flutter build apk --debug --dart-define=TRACKER_API_BASE_URL=https://atomic-habit-tracker-staging.balaadhish-cbe.workers.dev
       - name: Build complete Windows runner
         if: matrix.target == 'windows'
-        run: flutter build windows --release
+        run: flutter build windows --release --dart-define=TRACKER_API_BASE_URL=https://atomic-habit-tracker-staging.balaadhish-cbe.workers.dev
       - name: Build Windows portable ZIP and user installer
         if: matrix.target == 'windows'
         shell: pwsh

@@ -4,6 +4,21 @@ plugins {
     id("dev.flutter.flutter-gradle-plugin")
 }
 
+val releaseSigningValues = listOf(
+    System.getenv("ANDROID_KEYSTORE_PATH"),
+    System.getenv("ANDROID_KEYSTORE_PASSWORD"),
+    System.getenv("ANDROID_KEY_ALIAS"),
+    System.getenv("ANDROID_KEY_PASSWORD"),
+)
+val hasReleaseSigningValues = releaseSigningValues.any { !it.isNullOrBlank() }
+val releaseSigningConfigured = releaseSigningValues.all { !it.isNullOrBlank() }
+if (hasReleaseSigningValues && !releaseSigningConfigured) {
+    throw GradleException("Android release signing requires all four signing environment values.")
+}
+if (releaseSigningConfigured && !file(releaseSigningValues[0]!!).isFile) {
+    throw GradleException("ANDROID_KEYSTORE_PATH does not point to a keystore file.")
+}
+
 android {
     namespace = "com.atomichabit.preview.atomic_habit"
     compileSdk = 37
@@ -30,11 +45,22 @@ android {
         versionName = flutter.versionName
     }
 
+    if (releaseSigningConfigured) {
+        signingConfigs {
+            create("release") {
+                storeFile = file(releaseSigningValues[0]!!)
+                storePassword = releaseSigningValues[1]!!
+                keyAlias = releaseSigningValues[2]!!
+                keyPassword = releaseSigningValues[3]!!
+            }
+        }
+    }
+
     buildTypes {
         release {
-            // TODO: Add your own signing config for the release build.
-            // Signing with the debug keys for now, so `flutter run --release` works.
-            signingConfig = signingConfigs.getByName("debug")
+            if (releaseSigningConfigured) {
+                signingConfig = signingConfigs.getByName("release")
+            }
         }
     }
 }
@@ -51,4 +77,15 @@ kotlin {
 
 flutter {
     source = "../.."
+}
+
+gradle.taskGraph.whenReady {
+    val androidReleaseBuild = allTasks.any {
+        it.path == ":app:assembleRelease" || it.path == ":app:bundleRelease"
+    }
+    if (androidReleaseBuild && !releaseSigningConfigured) {
+        throw GradleException(
+            "Android release builds require the existing production keystore; debug signing is disabled.",
+        )
+    }
 }

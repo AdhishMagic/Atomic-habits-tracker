@@ -1,5 +1,6 @@
 import 'dart:convert';
 
+import 'package:atomic_habit/api.dart';
 import 'package:atomic_habit/analytics.dart';
 import 'package:atomic_habit/coach.dart';
 import 'package:atomic_habit/device_services.dart';
@@ -9,6 +10,24 @@ import 'package:excel/excel.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 void main() {
+  test('native API base URL is an HTTPS origin', () {
+    expect(
+      CloudflareApi(
+        baseUri: Uri.parse('https://staging.example.workers.dev'),
+      ).baseUri.origin,
+      'https://staging.example.workers.dev',
+    );
+    expect(
+      () => CloudflareApi(baseUri: Uri.parse('http://staging.example.dev')),
+      throwsArgumentError,
+    );
+    expect(
+      () =>
+          CloudflareApi(baseUri: Uri.parse('https://staging.example.dev/api')),
+      throwsArgumentError,
+    );
+  });
+
   test('CSV import maps quoted task fields and ISO dates', () {
     final rows = SpreadsheetImport.parse(
       'tasks.csv',

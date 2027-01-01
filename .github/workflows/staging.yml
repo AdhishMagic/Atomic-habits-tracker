@@ -1,0 +1,55 @@
+name: Deploy isolated Flutter staging API
+
+on:
+  push:
+    branches:
+      - flutter-migration
+    paths:
+      - 'atomic-habit/worker/**'
+      - 'atomic-habit/drizzle/**'
+      - 'atomic-habit/scripts/deploy-staging.mjs'
+      - 'atomic-habit/scripts/test-staging-native.mjs'
+      - 'atomic-habit/wrangler.staging.jsonc'
+      - '.github/workflows/staging.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: atomic-habit-staging
+  cancel-in-progress: false
+
+jobs:
+  deploy-staging:
+    if: github.ref == 'refs/heads/flutter-migration'
+    runs-on: ubuntu-latest
+    environment: staging
+    defaults:
+      run:
+        working-directory: atomic-habit
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version: '24'
+          cache: npm
+          cache-dependency-path: atomic-habit/package-lock.json
+      - run: npm ci
+      - name: Validate Worker behavior
+        run: npm run test:cloudflare
+      - name: Deploy isolated staging Worker and D1
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: dcc73d4ad1465103a648c9004e06d3cc
+          TRACKER_STAGING_ACCESS_KEY: ${{ secrets.TRACKER_STAGING_ACCESS_KEY }}
+        run: node scripts/deploy-staging.mjs
+      - name: Verify staging auth, CRUD, and shared state using test data
+        env:
+          TRACKER_API_BASE_URL: https://atomic-habit-tracker-staging.balaadhish-cbe.workers.dev
+          TRACKER_STAGING_ACCESS_KEY: ${{ secrets.TRACKER_STAGING_ACCESS_KEY }}
+          TRACKER_STAGING_TEST_EMAIL: ${{ secrets.TRACKER_STAGING_TEST_EMAIL }}
+          TRACKER_STAGING_TEST_PASSWORD: ${{ secrets.TRACKER_STAGING_TEST_PASSWORD }}
+        run: node scripts/test-staging-native.mjs
