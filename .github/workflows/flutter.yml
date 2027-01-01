@@ -80,7 +80,7 @@ jobs:
         shell: bash
         run: |
           set +e
-          output=$(cd android && ./gradlew :app:assembleRelease --dry-run 2>&1)
+          output=$(flutter build apk --release 2>&1)
           status=$?
           set -e
           if [ "$status" -eq 0 ] || ! grep -Fq "Android release builds require the existing production keystore" <<<"$output"; then
