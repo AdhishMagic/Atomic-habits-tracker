@@ -74,6 +74,10 @@ to the debug key. Supply the original production identity from a secure
 credential store; do not generate a replacement until its compatibility with
 the published app has been checked.
 
+## Installing staging previews
+
+The staging website links to successful Flutter CI runs instead of the legacy production release. Download the Android artifact ZIP and extract `SpideyTracker-Android-Preview.apk`. The launcher and sign-in screen must say **Spidey Tracker Preview**; use only the configured staging test account. Production download links remain unchanged.
+
 ## Release status and remaining verification
 Feature code and focused tests are present, but this is not a production release.
 CI run [53116401640](https://github.com/AdhishMagic/Atomic-habits-tracker/actions/runs/53116401640)

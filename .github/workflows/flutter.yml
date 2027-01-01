@@ -90,6 +90,17 @@ jobs:
       - name: Build Android CI APK (debug signature)
         if: matrix.target == 'android'
         run: flutter build apk --debug --dart-define=TRACKER_API_BASE_URL=https://atomic-habit-tracker-staging.balaadhish-cbe.workers.dev
+      - name: Verify and name Spidey Tracker Android preview
+        if: matrix.target == 'android'
+        shell: bash
+        run: |
+          apk=build/app/outputs/flutter-apk/app-debug.apk
+          aapt=$(find "$ANDROID_HOME/build-tools" -name aapt -type f | sort -V | tail -n 1)
+          test -x "$aapt"
+          badging=$("$aapt" dump badging "$apk")
+          grep -Fq "package: name='com.atomichabit.preview.atomic_habit'" <<<"$badging"
+          grep -Fxq "application-label:'Spidey Tracker Preview'" <<<"$badging"
+          cp "$apk" build/app/outputs/flutter-apk/SpideyTracker-Android-Preview.apk
       - name: Build complete Windows runner
         if: matrix.target == 'windows'
         run: flutter build windows --release --dart-define=TRACKER_API_BASE_URL=https://atomic-habit-tracker-staging.balaadhish-cbe.workers.dev
@@ -113,7 +124,7 @@ jobs:
         if: matrix.target == 'android'
         with:
           name: flutter-android-ci-${{ github.sha }}
-          path: flutter_app/build/app/outputs/flutter-apk/app-debug.apk
+          path: flutter_app/build/app/outputs/flutter-apk/SpideyTracker-Android-Preview.apk
           if-no-files-found: error
       - uses: actions/upload-artifact@v4
         if: matrix.target == 'windows'

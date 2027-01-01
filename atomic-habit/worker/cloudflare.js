@@ -7,6 +7,9 @@ const encoder=new TextEncoder();
 const assets=new Set(['/manifest.webmanifest','/sw.js','/offline.html','/icon-192.png','/icon-512.png']);
 const releases={android:'AtomicHabit-Android-Cloudflare-v1.6.apk',windows:'AtomicHabit-Windows-Cloudflare-Setup-x64.exe','windows-zip':'AtomicHabit-Windows-Cloudflare-x64.exe'};
 const releaseBase='https://github.com/AdhishMagic/Atomic-habits-tracker/releases/download/v1.6.0-cloudflare/';
+// Previews are not production downloads; use the Flutter branch's successful CI artifacts.
+const previewBuilds='https://github.com/AdhishMagic/Atomic-habits-tracker/actions/workflows/flutter.yml?query=branch%3Aflutter-migration';
+
 const keyPattern=/^[A-Za-z0-9_-]{43}$/;
 const headers={'Cache-Control':'private, no-store','X-Content-Type-Options':'nosniff','Referrer-Policy':'same-origin','X-Frame-Options':'DENY'};
 const esc=s=>String(s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
@@ -163,6 +166,7 @@ function privateRequest(request){
 }
 export default {async fetch(req,env){
  const url=new URL(req.url),path=url.pathname;
+ const staging=env.TRACKER_STAGE==='staging';
  if(req.method==='GET'&&assets.has(path))return tracker.fetch(req,env);
  // Fail closed until the owner installs a canonical randomly generated secret.
  const secret=typeof env.TRACKER_ACCESS_KEY==='string'?env.TRACKER_ACCESS_KEY.trim():'';
@@ -224,13 +228,16 @@ export default {async fetch(req,env){
  if(path==='/mcp'||path.startsWith('/internal/'))return response('Not available on standalone deployment.',404);
  if(path.startsWith('/downloads/')){
   const file=releases[path.slice('/downloads/'.length)];
-  return file&&['GET','HEAD'].includes(req.method)?redirect(releaseBase+file):response('Download not found.',404);
+  return file&&['GET','HEAD'].includes(req.method)?redirect(staging?previewBuilds:releaseBase+file):response('Download not found.',404);
  }
  if(!env.DB)return json('Database binding not configured.',503);
  const result=await tracker.fetch(privateRequest(req),env);
  if(path==='/'&&req.method==='GET'&&result.ok&&result.headers.get('Content-Type')?.includes('text/html')){
   let html=await result.text();
-  html=html.replaceAll('AtomicHabit-Android-v1.5.apk',releases.android).replaceAll('AtomicHabit-Windows-v1.1-Setup-x64.exe',releases.windows).replaceAll('AtomicHabit-Windows-v1.1.zip',releases['windows-zip']).replaceAll('Portable ZIP','Portable EXE').replaceAll('Windows portable ZIP','Windows portable EXE').replaceAll('Installer and portable app','Windows x64 · standalone').replaceAll('v1.5 · signed APK','v1.6 · signed APK').replaceAll('v1.1 installer','v1.6 installer');
+  if(staging){
+   html=html.replace(/ download="AtomicHabit-[^"]+"/g,'').replace(/primary\.download='AtomicHabit-[^']+';/g,"primary.removeAttribute('download');");
+   html=html.replaceAll('Android APK','Android Preview').replaceAll('Windows Setup','Windows Preview').replaceAll('Windows app','Windows Preview').replaceAll('Windows portable ZIP','Windows Preview ZIP').replaceAll('Portable ZIP','Preview ZIP').replaceAll('Android 8+ · v1.5 · signed APK','Flutter CI · debug-signed APK').replaceAll('Windows 10/11 x64 · v1.1 installer','Flutter CI · Windows x64').replaceAll('Installer and portable app','Flutter CI · installer and portable ZIP').replaceAll('Personal builds: Android signed; Windows unsigned. Install only if you trust the files.','Staging test builds only. Open the latest successful Flutter run and download its artifact.');
+  }else html=html.replaceAll('AtomicHabit-Android-v1.5.apk',releases.android).replaceAll('AtomicHabit-Windows-v1.1-Setup-x64.exe',releases.windows).replaceAll('AtomicHabit-Windows-v1.1.zip',releases['windows-zip']).replaceAll('Portable ZIP','Portable EXE').replaceAll('Windows portable ZIP','Windows portable EXE').replaceAll('Installer and portable app','Windows x64 · standalone').replaceAll('v1.5 · signed APK','v1.6 · signed APK').replaceAll('v1.1 installer','v1.6 installer');
   html=html.replace('</head>','<style>.cf-account{margin:12px 0 0;border-top:1px solid var(--line);padding-top:12px}.cf-account a{color:var(--ink);font-weight:650;text-decoration:none}</style></head>');
   html=html.replace('<div class="modal settings-modal">','<div class="modal settings-modal"><div class="cf-account"><a href="/logout">Sign out</a></div>');
   return new Response(html,{status:result.status,headers:{...Object.fromEntries(result.headers),...headers}});

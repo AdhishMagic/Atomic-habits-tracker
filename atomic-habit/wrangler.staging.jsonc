@@ -5,6 +5,7 @@
   "workers_dev": true,
   "preview_urls": false,
   "keep_vars": true,
+  "vars": { "TRACKER_STAGE": "staging" },
   "d1_databases": [
     {
       "binding": "DB",

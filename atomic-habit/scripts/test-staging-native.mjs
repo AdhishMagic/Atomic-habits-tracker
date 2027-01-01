@@ -125,6 +125,17 @@ assert.equal((await formPost('/logout', {}, setupCookie)).status, 303);
 const webLogin = await formPost('/login', { email, password, next: '/' });
 assert.equal(webLogin.status, 303, 'Staging web login failed.');
 const webCookie = cookiePair(webLogin, '__Host-ah_session');
+
+// A staging download must not install the legacy production wrapper.
+const previewBuilds = 'https://github.com/AdhishMagic/Atomic-habits-tracker/actions/workflows/flutter.yml?query=branch%3Aflutter-migration';
+for (const platform of ['android', 'windows', 'windows-zip']) {
+  const response = await fetch(`${origin}/downloads/${platform}`, {
+    headers: { Cookie: webCookie }, redirect: 'manual',
+  });
+  assert.equal(response.status, 303);
+  assert.equal(response.headers.get('location'), previewBuilds);
+}
+
 const androidToken = await loginNative('Android');
 const windowsToken = await loginNative('Windows');
 let taskId;

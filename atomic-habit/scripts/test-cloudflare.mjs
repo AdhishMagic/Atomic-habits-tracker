@@ -54,6 +54,16 @@ assert.equal((await send('/mcp',{headers:authHeader})).status,404);
 assert.match((await send('/downloads/android',{headers:authHeader})).headers.get('Location'),/v1\.6\.0-cloudflare\/AtomicHabit-Android-Cloudflare-v1\.6\.apk$/);
 assert.match((await send('/downloads/windows',{headers:authHeader})).headers.get('Location'),/Setup-x64\.exe$/);
 assert.match((await send('/downloads/windows-zip',{headers:authHeader})).headers.get('Location'),/Cloudflare-x64\.exe$/);
+// Staging must never offer the legacy production APK or installer.
+const stagingEnv={...env,TRACKER_STAGE:'staging'};
+const previewBuilds='https://github.com/AdhishMagic/Atomic-habits-tracker/actions/workflows/flutter.yml?query=branch%3Aflutter-migration';
+const previewHtml=await (await send('/',{headers:authHeader},stagingEnv)).text();
+assert.match(previewHtml,/Android Preview/);assert.match(previewHtml,/Windows Preview/);assert.doesNotMatch(previewHtml,/download="AtomicHabit-|primary\.download='AtomicHabit-/);
+for(const platform of ['android','windows','windows-zip']){
+ const download=await send('/downloads/'+platform,{headers:authHeader},stagingEnv);assert.equal(download.status,303);assert.equal(download.headers.get('Location'),previewBuilds);
+}
+assert.equal((await send('/downloads/android',{},stagingEnv)).status,401);
+assert.equal((await send('/downloads/unknown',{headers:authHeader},stagingEnv)).status,404);
 const altCookie=cookie.replace(/(\.[A-Za-z0-9_-])(?=[A-Za-z0-9_-]{42}$)/,(_,x)=>x==='.A'?'.B':'.A');
 assert.notEqual(altCookie,cookie);assert.equal((await send('/api/state',{headers:{Cookie:altCookie}})).status,401);
 assert.equal((await send('/api/state',{headers:authHeader},{DB,TRACKER_ACCESS_KEY:randomBytes(32).toString('base64url')})).status,401);
