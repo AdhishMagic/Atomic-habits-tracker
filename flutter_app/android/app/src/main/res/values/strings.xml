@@ -1,10 +1,10 @@
 <resources>
-    <string name="app_name">Atomic Habit Preview</string>
-    <string name="accessibility_service_label">Atomic Habit Digital Detox</string>
+    <string name="app_name">Spidey Tracker Preview</string>
+    <string name="accessibility_service_label">Spidey Tracker Digital Detox</string>
     <string name="accessibility_service_description">Returns only apps you selected to Home during your active detox session. Does not read screen content.</string>
     <string name="focus_notification_channel">Focus timer</string>
     <string name="focus_notification_description">Shows your active focus countdown on the lock screen.</string>
-    <string name="focus_notification_title">Atomic Habit · Focus</string>
+    <string name="focus_notification_title">Spidey Tracker · Focus</string>
     <string name="focus_notification_running">Focus session in progress</string>
     <string name="focus_notification_complete">Your focus session is complete. Take a short break.</string>
 </resources>

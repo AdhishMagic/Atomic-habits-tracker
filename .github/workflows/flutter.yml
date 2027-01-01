@@ -98,7 +98,7 @@ jobs:
         shell: pwsh
         run: |
           $release = Resolve-Path 'build\windows\x64\runner\Release'
-          $zip = Join-Path (Resolve-Path 'build\windows').Path 'AtomicHabit-Flutter-Portable-x64.zip'
+          $zip = Join-Path (Resolve-Path 'build\windows').Path 'SpideyTracker-Flutter-Portable-x64.zip'
           Compress-Archive -Path (Join-Path $release.Path '*') -DestinationPath $zip -CompressionLevel Optimal
           choco install innosetup --yes --no-progress
           $iscc = Join-Path ${env:ProgramFiles(x86)} 'Inno Setup 6\ISCC.exe'
@@ -120,6 +120,6 @@ jobs:
         with:
           name: flutter-windows-ci-${{ github.sha }}
           path: |
-            flutter_app/build/windows/AtomicHabit-Flutter-Portable-x64.zip
-            flutter_app/build/windows/installer/AtomicHabit-Flutter-Setup-x64.exe
+            flutter_app/build/windows/SpideyTracker-Flutter-Portable-x64.zip
+            flutter_app/build/windows/installer/SpideyTracker-Flutter-Setup-x64.exe
           if-no-files-found: error

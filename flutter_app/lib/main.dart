@@ -32,7 +32,7 @@ class AtomicHabit extends StatelessWidget {
   const AtomicHabit({super.key, required this.api, this.devices});
   @override
   Widget build(BuildContext context) => MaterialApp(
-    title: 'Atomic Habit',
+    title: 'Spidey Tracker',
     debugShowCheckedModeBanner: false,
     builder: (context, child) => Stack(
       fit: StackFit.expand,
@@ -783,7 +783,7 @@ class _WorkspaceState extends State<Workspace> with WidgetsBindingObserver {
                 ),
                 const SizedBox(height: 20),
                 const Text(
-                  'Atomic Habit',
+                  'Spidey Tracker',
                   style: TextStyle(fontSize: 30, fontWeight: FontWeight.bold),
                 ),
                 const Text('Private workspace', style: TextStyle(color: ice)),

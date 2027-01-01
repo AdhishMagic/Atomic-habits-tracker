@@ -190,7 +190,7 @@ Future<Uri?> saveWorkbook(BinaryResponse file) => FilePicker.saveFile(
   fileName: file.filename,
   bytes: Uint8List.fromList(file.bytes),
   mimeType: workbookMime,
-  dialogTitle: 'Save Atomic Habit workbook',
+  dialogTitle: 'Save Spidey Tracker workbook',
 );
 
 class SpreadsheetTools extends StatefulWidget {
@@ -238,7 +238,7 @@ class _SpreadsheetToolsState extends State<SpreadsheetTools> {
     });
     try {
       final file = await FilePicker.pickFile(
-        dialogTitle: 'Choose an Atomic Habit workbook or CSV',
+        dialogTitle: 'Choose a Spidey Tracker workbook or CSV',
         type: FileType.custom,
         allowedExtensions: const ['xlsx', 'csv'],
       );

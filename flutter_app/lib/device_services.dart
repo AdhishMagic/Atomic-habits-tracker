@@ -52,7 +52,7 @@ class DeviceServices {
     tz.setLocalLocation(tz.getLocation(zone.identifier));
     callRemindersEnabled = await _preferences.getBool(_enabledKey) ?? false;
     final windows = WindowsInitializationSettings(
-      appName: 'Atomic Habit',
+      appName: 'Spidey Tracker',
       appUserModelId: 'AtomicHabit.Tracker.Preview',
       guid: '{9fcd0032-2db1-44a4-87c5-f1e6d19fd1a2}',
       groupName: 'atomic-habit-reminders',

@@ -90,12 +90,12 @@ BEGIN
         BLOCK "040904e4"
         BEGIN
             VALUE "CompanyName", "com.atomichabit.preview" "\0"
-            VALUE "FileDescription", "atomic_habit" "\0"
+            VALUE "FileDescription", "Spidey Tracker" "\0"
             VALUE "FileVersion", VERSION_AS_STRING "\0"
             VALUE "InternalName", "atomic_habit" "\0"
             VALUE "LegalCopyright", "Copyright (C) 2027 com.atomichabit.preview. All rights reserved." "\0"
             VALUE "OriginalFilename", "atomic_habit.exe" "\0"
-            VALUE "ProductName", "atomic_habit" "\0"
+            VALUE "ProductName", "Spidey Tracker" "\0"
             VALUE "ProductVersion", VERSION_AS_STRING "\0"
         END
     END

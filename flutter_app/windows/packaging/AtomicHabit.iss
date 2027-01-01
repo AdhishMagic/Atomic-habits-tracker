@@ -1,4 +1,4 @@
-#define AppName "Atomic Habit Flutter Preview"
+#define AppName "Spidey Tracker Preview"
 #define AppVersion "1.7.0-dev.1"
 #define AppExeName "atomic_habit.exe"
 
@@ -12,7 +12,7 @@ PrivilegesRequired=lowest
 ArchitecturesAllowed=x64
 ArchitecturesInstallIn64BitMode=x64
 OutputDir=..\..\build\windows\installer
-OutputBaseFilename=AtomicHabit-Flutter-Setup-x64
+OutputBaseFilename=SpideyTracker-Flutter-Setup-x64
 Compression=lzma
 SolidCompression=yes
 WizardStyle=modern

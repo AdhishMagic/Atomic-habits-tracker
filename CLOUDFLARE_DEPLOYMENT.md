@@ -1,4 +1,4 @@
-# Atomic Habit: independent Cloudflare deployment
+# Spidey Tracker: independent Cloudflare deployment
 
 This setup deploys the **web app** and private D1 workspace. It does not export or
 change the existing ChatGPT-hosted database or redirect the old native binaries.

@@ -1,4 +1,4 @@
-# Atomic Habit web project
+# Spidey Tracker web project
 
 See the ZIP root README.md for setup and platform build instructions.
 

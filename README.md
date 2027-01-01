@@ -1,4 +1,4 @@
-# Atomic Habit — Personal Tracker | Web-Slinger Edition
+# Spidey Tracker — Personal Tracker | Web-Slinger Edition
 
 Complete project source snapshot: web v1.5 with website recovery patch, Android v1.5, Windows v1.1.
 

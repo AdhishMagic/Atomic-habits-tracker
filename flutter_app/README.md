@@ -1,4 +1,4 @@
-# Atomic Habit — native Flutter migration preview
+# Spidey Tracker — native Flutter migration preview
 This is **not** the feature-complete release and must not replace the current
 v1.6.0 Cloudflare production download. The Dart UI uses Flutter widgets, not
 WebView/WebView2. Preview Android gets a separate ID so the installed app is

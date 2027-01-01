@@ -81,7 +81,7 @@ class _DetoxScreenState extends State<DetoxScreen> with WidgetsBindingObserver {
         title: const Text('Optional Android accessibility access'),
         content: const Text(
           'During an active session, Android reports which app is in the '
-          'foreground so Atomic Habit can return only the apps you selected '
+          'foreground so Spidey Tracker can return only the apps you selected '
           'to Home. The service does not read screen contents or keystrokes, '
           'keep app-usage history, or send app activity anywhere. You can turn '
           'the service off in Android settings at any time.',
@@ -103,7 +103,7 @@ class _DetoxScreenState extends State<DetoxScreen> with WidgetsBindingObserver {
       if (mounted) {
         setState(
           () => _error =
-              'Enable Atomic Habit Detox in Accessibility settings, then return here.',
+              'Enable Spidey Tracker Detox in Accessibility settings, then return here.',
         );
       }
     }

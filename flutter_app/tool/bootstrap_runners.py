@@ -24,7 +24,7 @@ if 'android' in missing:
     manifest = root/'android/app/src/main/AndroidManifest.xml'
     source = manifest.read_text()
     source = source.replace('<application', '<uses-permission android:name="android.permission.INTERNET" />\n    <application', 1)
-    source = source.replace('android:label="atomic_habit"', 'android:label="Atomic Habit Preview"')
+    source = source.replace('android:label="atomic_habit"', 'android:label="Spidey Tracker Preview"')
     manifest.write_text(source)
     # Use the existing logo, not Flutter's default marker.
     from shutil import copyfile
