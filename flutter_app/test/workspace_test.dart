@@ -8,6 +8,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 class FakeApi implements TrackerApi {
+  @override
   final bool isStaging;
   FakeApi({this.isStaging = false});
 
