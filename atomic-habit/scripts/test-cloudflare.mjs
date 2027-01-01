@@ -97,7 +97,17 @@ const ds=await (await send(nativeState,{headers:desktop})).json();assert.ok(ds.t
 const web=await signIn(password),webHeader={Cookie:web.headers.get('Set-Cookie').split(';')[0]};
 assert.ok((await (await send('/api/state',{headers:webHeader})).json()).tasks.some(t=>t.id===id));
 assert.equal(db.prepare('SELECT owner FROM tasks WHERE id=?').get(id).owner,'atomic-habit-cloudflare-owner-v1');
-assert.equal((await send(base+'/tracker/tasks/'+id,{method:'PATCH',headers:{...desktop,'Content-Type':'application/json'},body:JSON.stringify({status:'done'})})).status,200);
+assert.equal((await send(base+'/tracker/tasks/'+id,{method:'PATCH',headers:{...desktop,'Content-Type':'application/json'},body:JSON.stringify({status:'progress'})})).status,200);
+// Call confirmation uses the same protected task check-in endpoint as the website.
+const getCallTask=async()=> (await (await send(nativeState,{headers:desktop})).json()).tasks.find(t=>t.id===id);
+const callCheckin=(body)=>send(base+'/tracker/tasks/'+id+'/checkin',{method:'POST',headers:{...mobile,'Content-Type':'application/json'},body:JSON.stringify(body)});
+const beforeCall=await getCallTask();
+assert.equal((await callCheckin({outcome:'done',expected_updated_at:beforeCall.updated_at})).status,400);
+assert.equal((await callCheckin({outcome:'not_done',reason:'Test was interrupted',confirmed:true,expected_updated_at:beforeCall.updated_at})).status,200);
+const afterReason=await getCallTask();assert.equal(afterReason.status,'progress');
+assert.match(db.prepare('SELECT detail FROM task_history WHERE task_id=? AND event=? ORDER BY created_at DESC LIMIT 1').get(id,'Check-in: not done').detail,/Test was interrupted/);
+assert.equal((await callCheckin({outcome:'done',confirmed:true,expected_updated_at:'stale-revision'})).status,409);
+assert.equal((await callCheckin({outcome:'done',confirmed:true,expected_updated_at:afterReason.updated_at})).status,200);
 assert.equal((await (await send(nativeState,{headers:mobile})).json()).tasks.find(t=>t.id===id).status,'done');
 assert.equal((await send(base+'/tracker/analytics/export',{headers:desktop})).status,200);
 assert.equal((await send(base+'/logout',{method:'POST',headers:mobile})).status,200);

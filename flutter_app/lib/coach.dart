@@ -1,12 +1,17 @@
 import 'dart:async';
+
 // ignore: deprecated_member_use
 import 'package:flutter/material.dart';
 import 'package:flutter_tts/flutter_tts.dart';
 import 'package:speech_to_text/speech_to_text.dart' as stt;
 
 import 'api.dart';
+import 'callback_logic.dart';
 import 'models.dart';
 import 'visuals.dart';
+
+export 'callback_logic.dart'
+    show wantsCallback, parseCallbackDelay, callbackLabel;
 
 class CoachProposal {
   final String description, method, path;
@@ -70,7 +75,10 @@ List<Json> _matches(String name, List<Json> rows, String field) {
 
 CoachProposal? proposeCoach(String phrase, TrackerState data) {
   final input = _clean(phrase).replaceFirst(
-    RegExp(r'^(?:please|could you|can you|would you)\s+', caseSensitive: false),
+    RegExp(
+      r'^(?:please|could you|can you|would you|i need to|i want to|can we|let.s)\s+',
+      caseSensitive: false,
+    ),
     '',
   );
   final command = input.toLowerCase();
@@ -612,15 +620,20 @@ bool _isPersonalSearch(String value) => RegExp(
   caseSensitive: false,
 ).hasMatch(value);
 
-class _CoachMessage {
+class CoachMessage {
   final String speaker, text;
-  const _CoachMessage(this.speaker, this.text);
+  const CoachMessage(this.speaker, this.text);
 }
 
 class TypedCoach extends StatefulWidget {
   final TrackerState data;
   final bool busy;
   final bool initialVoice;
+  final List<CoachMessage>? history;
+  final Future<void> Function()? onCall, onSettings, onCallbackScheduled;
+  final Future<DateTime> Function(Duration)? onSnooze;
+  final String? taskId;
+  final bool callMode, active;
   final Future<bool> Function(String, String, [Json?]) update;
   final Future<bool> Function(String, String) confirm;
   final Future<Json> Function(String, String, [Json?]) request;
@@ -632,17 +645,30 @@ class TypedCoach extends StatefulWidget {
     required this.confirm,
     required this.request,
     this.initialVoice = false,
+    this.history,
+    this.onCall,
+    this.onSettings,
+    this.onSnooze,
+    this.onCallbackScheduled,
+    this.taskId,
+    this.callMode = false,
+    this.active = true,
   });
 
   @override
   State<TypedCoach> createState() => _TypedCoachState();
 }
 
-class _TypedCoachState extends State<TypedCoach> {
+class _TypedCoachState extends State<TypedCoach> with WidgetsBindingObserver {
   final _controller = TextEditingController();
   final _speech = stt.SpeechToText();
   final _tts = FlutterTts();
-  final List<_CoachMessage> _messages = [];
+  late final List<CoachMessage> _messages;
+  CoachProposal? _pending;
+  String? _checkStage;
+  bool _awaitingCallbackTime = false;
+  bool _speaking = false;
+  bool _disposed = false;
   late TrackerState _data;
   bool _sending = false;
   bool _listening = false;
@@ -653,33 +679,93 @@ class _TypedCoachState extends State<TypedCoach> {
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
     _data = widget.data;
-    _messages.add(
-      const _CoachMessage(
-        'Coach',
-        'Hello! I can help review your tasks, plan a small next step, or '
-            'make a change after you confirm it.',
-      ),
-    );
+    _messages = widget.history ?? [];
+    final task = _callTask;
+    final greeting = widget.callMode
+        ? task == null
+              ? 'Hey! What’s on your mind? We can talk, create a task or update your plan.'
+              : 'Hey! Quick check-in: did you finish “${text(task, 'title')}”?'
+        : 'Hey! What are we working on today?';
+    if (task != null) _checkStage = 'status';
+    if (_messages.isEmpty || widget.callMode) {
+      _messages.add(CoachMessage('Coach', greeting));
+    }
     if (widget.initialVoice) {
-      WidgetsBinding.instance.addPostFrameCallback((_) {
-        if (mounted) unawaited(_setVoiceConversation(true));
+      WidgetsBinding.instance.addPostFrameCallback((_) async {
+        // Let the previous chat route release the device audio session first.
+        await Future<void>.delayed(const Duration(milliseconds: 300));
+        if (!mounted || !widget.active) return;
+        setState(() => _voiceConversation = true);
+        await _speak(greeting);
       });
     }
   }
+
+  Json? get _callTask {
+    if (widget.taskId == null) return null;
+    for (final task in _data.active) {
+      if (task['id'] == widget.taskId && task['status'] != 'done') return task;
+    }
+    return null;
+  }
+
+  CoachProposal taskCheckIn(Json task, String outcome, {String reason = ''}) =>
+      CoachProposal(
+        outcome == 'done'
+            ? 'Mark “${text(task, 'title')}” done'
+            : 'Record why “${text(task, 'title')}” is unfinished: $reason',
+        'POST',
+        '/tasks/${task['id']}/checkin',
+        {
+          'outcome': outcome,
+          'expected_updated_at': task['updated_at'],
+          'confirmed': true,
+          if (outcome == 'not_done') 'reason': reason,
+        },
+      );
 
   @override
   void didUpdateWidget(covariant TypedCoach oldWidget) {
     super.didUpdateWidget(oldWidget);
     if (oldWidget.data != widget.data) _data = widget.data;
+    if (!widget.active && oldWidget.active) {
+      _voiceConversation = false;
+      _listening = false;
+      unawaited(_stopAudio());
+    }
   }
 
   @override
   void dispose() {
-    unawaited(_speech.stop());
-    unawaited(_tts.stop());
+    WidgetsBinding.instance.removeObserver(this);
+    _disposed = true;
+    _voiceConversation = false;
+    unawaited(_stopAudio());
     _controller.dispose();
     super.dispose();
+  }
+
+  // A missing or revoked speech plugin must not prevent typed chat or ending a call.
+  Future<void> _stopAudio() async {
+    try {
+      await _speech.stop();
+    } catch (_) {}
+    try {
+      await _tts.stop();
+    } catch (_) {}
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state != AppLifecycleState.resumed &&
+        (_voiceConversation || _listening || _speaking)) {
+      _voiceConversation = false;
+      _listening = false;
+      unawaited(_stopAudio());
+      if (mounted) setState(() => _voiceStatus = 'Microphone paused.');
+    }
   }
 
   Future<void> _setVoiceConversation(bool enabled) async {
@@ -689,8 +775,7 @@ class _TypedCoachState extends State<TypedCoach> {
         _listening = false;
         _voiceStatus = 'Voice conversation stopped.';
       });
-      await _speech.stop();
-      await _tts.stop();
+      await _stopAudio();
       return;
     }
     setState(() {
@@ -701,7 +786,14 @@ class _TypedCoachState extends State<TypedCoach> {
   }
 
   Future<void> _listen() async {
-    if (_listening || _sending) return;
+    if (!mounted ||
+        _disposed ||
+        !widget.active ||
+        _listening ||
+        _sending ||
+        _speaking) {
+      return;
+    }
     try {
       if (!_speechReady) {
         _speechReady = await _speech.initialize(
@@ -722,6 +814,7 @@ class _TypedCoachState extends State<TypedCoach> {
           },
         );
       }
+      if (!mounted || !widget.active) return;
       if (!_speechReady) {
         setState(() {
           _voiceConversation = false;
@@ -730,6 +823,7 @@ class _TypedCoachState extends State<TypedCoach> {
         });
         return;
       }
+      if (!mounted || !widget.active) return;
       setState(() {
         _listening = true;
         _voiceStatus = 'Listening…';
@@ -741,7 +835,9 @@ class _TypedCoachState extends State<TypedCoach> {
           pauseFor: const Duration(seconds: 3),
         ),
         onResult: (result) {
-          if (!mounted || !result.finalResult) return;
+          if (!mounted || _disposed || !widget.active || !result.finalResult) {
+            return;
+          }
           final transcript = result.recognizedWords.trim();
           setState(() {
             _listening = false;
@@ -771,7 +867,10 @@ class _TypedCoachState extends State<TypedCoach> {
   }
 
   Future<void> _speak(String value) async {
+    if (!mounted || !widget.active || _speaking || value.isEmpty) return;
+    setState(() => _speaking = true);
     try {
+      if (_speechReady) await _speech.stop();
       await _tts.setLanguage('en-IN');
       await _tts.setSpeechRate(.96);
       await _tts.awaitSpeakCompletion(true);
@@ -784,7 +883,9 @@ class _TypedCoachState extends State<TypedCoach> {
         });
       }
     }
-    if (_voiceConversation && mounted) await _listen();
+    if (!mounted) return;
+    setState(() => _speaking = false);
+    if (_voiceConversation && widget.active) await _listen();
   }
 
   Future<String> _searchPublic(String query) async {
@@ -831,17 +932,133 @@ class _TypedCoachState extends State<TypedCoach> {
         .join('\n\n');
   }
 
-  Future<void> send() async {
-    if (_sending || widget.busy) return;
-    final input = _controller.text.trim();
+  Future<void> send([String? quick]) async {
+    if (_sending || widget.busy || !widget.active) return;
+    final input = (quick ?? _controller.text).trim();
     if (input.isEmpty) return;
     _controller.clear();
     setState(() {
       _sending = true;
-      _messages.add(_CoachMessage('You', input));
+      _messages.add(CoachMessage('You', input));
     });
     var reply = '';
+    var callbackScheduled = false;
     try {
+      if (widget.callMode && (wantsCallback(input) || _awaitingCallbackTime)) {
+        final delay = parseCallbackDelay(
+          wantsCallback(input) ? input : 'call me after $input',
+        );
+        if (delay == null) {
+          if (RegExp(
+            r'^(?:cancel|no|stop)$',
+            caseSensitive: false,
+          ).hasMatch(input)) {
+            _awaitingCallbackTime = false;
+            reply = 'Callback canceled. Nothing changed.';
+          } else {
+            _awaitingCallbackTime = true;
+            reply =
+                'Of course. When should I call you again? Say one hour, two hours, or call me after 30 minutes.';
+          }
+          return;
+        }
+        if (widget.onSnooze == null) {
+          reply = 'I cannot schedule a callback on this device yet.';
+          return;
+        }
+        _awaitingCallbackTime = false;
+        // The request itself authorizes only a local reminder. Discard any pending task action.
+        _pending = null;
+        _checkStage = null;
+        try {
+          await widget.onSnooze!(delay);
+          callbackScheduled = true;
+          reply =
+              'No problem. I’ll call you again in ${callbackLabel(delay)}. Your task deadline stays the same.';
+        } catch (_) {
+          reply =
+              'I could not schedule the callback. Check that call reminders and notifications are enabled, then try again.';
+        }
+        return;
+      }
+      final lower = input.toLowerCase().replaceAll(RegExp(r'[.!?]+$'), '');
+      final yes = RegExp(
+        r'^(yes|yeah|yep|confirm|yes please|go ahead|do it)$',
+      ).hasMatch(lower);
+      final no = RegExp(
+        r'^(no|nope|cancel|reject|do not|don.t)$',
+      ).hasMatch(lower);
+      final pending = _pending;
+      if (pending != null) {
+        if (yes) {
+          _pending = null;
+          final ok = await widget.update(
+            pending.method,
+            pending.path,
+            pending.body,
+          );
+          if (ok) {
+            _data = TrackerState(await widget.request('GET', '/state'));
+            reply = 'Saved! ${pending.description}. Nice work.';
+          } else {
+            reply =
+                'I couldn’t save that change. Let’s refresh before trying again.';
+          }
+        } else if (no) {
+          _pending = null;
+          reply = 'No change made. What would you like to do instead?';
+        } else {
+          reply = 'Please say yes to confirm this change, or no to cancel.';
+        }
+        return;
+      }
+      final task = _callTask;
+      final direct = proposeCoach(input, _data);
+      if (_checkStage != null && direct != null) _checkStage = null;
+      if (task != null && _checkStage == 'status') {
+        if (yes ||
+            RegExp(
+              r'^(done|finished|completed|i finished it|i did it|yes i finished(?: it)?|yes it is done)$',
+            ).hasMatch(lower)) {
+          _pending = taskCheckIn(task, 'done');
+          _checkStage = null;
+          reply =
+              'Great! ${_pending!.description}? Say yes to confirm or no to cancel.';
+          return;
+        }
+        final reason = RegExp(
+          r'^(?:not done|not yet|i didn.t finish(?: it)?|no)[, ]+(?:because|as)\s+(.+)$',
+          caseSensitive: false,
+        ).firstMatch(input)?.group(1);
+        if (reason != null && reason.length <= 1000) {
+          _checkStage = null;
+          _pending = taskCheckIn(task, 'not_done', reason: reason);
+          reply =
+              'That’s okay. ${_pending!.description}? Say yes to save the reason or no to cancel.';
+          return;
+        }
+        if (no ||
+            RegExp(
+              r'^(not done|not yet|unfinished|i didn.t finish(?: it)?)$',
+            ).hasMatch(lower)) {
+          _checkStage = 'reason';
+          reply =
+              'No worries. Even Spider-Man misses a swing sometimes. What got in the way?';
+          return;
+        }
+      }
+      if (task != null && _checkStage == 'reason' && direct == null) {
+        _checkStage = null;
+        if (no || input.length > 1000 || yes) {
+          reply =
+              'No changes made. You can tell me the reason whenever you’re ready.';
+        } else {
+          _pending = taskCheckIn(task, 'not_done', reason: input);
+          reply =
+              'That makes sense. Let’s take one small step. ${_pending!.description}? Say yes to save it or no to cancel.';
+        }
+        return;
+      }
       final search = RegExp(
         r'^(?:search(?: the)? web for|search for|look up|research)\s+(.+)$',
         caseSensitive: false,
@@ -850,27 +1067,12 @@ class _TypedCoachState extends State<TypedCoach> {
         reply = await _searchPublic(_clean(search[1]!));
         return;
       }
-      final proposal = proposeCoach(input, _data);
+      final proposal = direct;
       if (proposal != null) {
-        if (await widget.confirm(
-          'Confirm coach action',
-          proposal.description,
-        )) {
-          final ok = await widget.update(
-            proposal.method,
-            proposal.path,
-            proposal.body,
-          );
-          if (ok) {
-            _data = TrackerState(await widget.request('GET', '/state'));
-            reply = 'Saved. ${proposal.description} is complete.';
-          } else {
-            reply =
-                'Could not save that change. Refresh and check the task before retrying.';
-          }
-        } else {
-          reply = 'No change made.';
-        }
+        _pending = proposal;
+        reply = widget.callMode
+            ? '${proposal.description}? Say yes to confirm or no to cancel.'
+            : 'I can do that. ${proposal.description}?';
       } else {
         reply = coachReply(input, _data);
         final ambiguous = RegExp(
@@ -901,106 +1103,335 @@ class _TypedCoachState extends State<TypedCoach> {
           : 'Could not complete the request: $e';
     } finally {
       if (mounted) {
-        if (reply.isNotEmpty) _messages.add(_CoachMessage('Coach', reply));
+        if (reply.isNotEmpty) _messages.add(CoachMessage('Coach', reply));
         setState(() {
           _sending = false;
-          if (_messages.length > 40) _messages.removeAt(0);
+          while (_messages.length > 100) {
+            _messages.removeAt(0);
+          }
         });
-        if (reply.isNotEmpty && _voiceConversation) await _speak(reply);
+        final speak = _voiceConversation;
+        if (callbackScheduled) setState(() => _voiceConversation = false);
+        if (reply.isNotEmpty && speak) await _speak(reply);
+        if (callbackScheduled && mounted) {
+          await widget.onCallbackScheduled?.call();
+        }
       }
     }
   }
 
-  @override
-  Widget build(BuildContext context) => Card(
-    child: Padding(
-      padding: const EdgeInsets.all(12),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
+  Future<void> _openCall() async {
+    if (_listening || _voiceConversation || _speaking) {
+      await _setVoiceConversation(false);
+    }
+    if (!mounted) return;
+    await widget.onCall?.call();
+    if (mounted) setState(() {});
+  }
+
+  Widget _bubble(CoachMessage message, double width) {
+    final own = message.speaker == 'You';
+    return Padding(
+      padding: const EdgeInsets.symmetric(vertical: 5),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        mainAxisAlignment: own
+            ? MainAxisAlignment.end
+            : MainAxisAlignment.start,
         children: [
-          Row(
-            children: [
-              const Expanded(
-                child: Text(
-                  'Coach conversation · local, no AI key',
-                  style: TextStyle(fontWeight: FontWeight.bold),
+          if (!own) ...[
+            CircleAvatar(
+              radius: 16,
+              backgroundColor: panel,
+              backgroundImage: const AssetImage('assets/logo.png'),
+            ),
+            const SizedBox(width: 8),
+          ],
+          Flexible(
+            child: ConstrainedBox(
+              constraints: BoxConstraints(maxWidth: width * .82),
+              child: DecoratedBox(
+                decoration: BoxDecoration(
+                  color: own ? crimson.withValues(alpha: .90) : panel,
+                  border: Border.all(
+                    color: own ? crimson : border.withValues(alpha: .50),
+                  ),
+                  borderRadius: BorderRadius.only(
+                    topLeft: const Radius.circular(18),
+                    topRight: const Radius.circular(18),
+                    bottomLeft: Radius.circular(own ? 18 : 4),
+                    bottomRight: Radius.circular(own ? 4 : 18),
+                  ),
+                ),
+                child: Padding(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 14,
+                    vertical: 12,
+                  ),
+                  child: SelectableText(
+                    message.text,
+                    style: const TextStyle(
+                      fontSize: 15,
+                      height: 1.45,
+                      color: Colors.white,
+                    ),
+                  ),
                 ),
               ),
-              IconButton(
-                tooltip: _listening ? 'Stop listening' : 'Speak a message',
-                onPressed: _sending
-                    ? null
-                    : () async {
-                        if (_listening) {
-                          await _speech.stop();
-                          setState(() {
-                            _listening = false;
-                            _voiceStatus = 'Listening stopped.';
-                          });
-                        } else {
-                          await _listen();
-                        }
-                      },
-                icon: Icon(_listening ? Icons.mic : Icons.mic_none),
-              ),
-              IconButton(
-                tooltip: 'Speak the last coach response',
-                onPressed: _messages.isEmpty
-                    ? null
-                    : () => _speak(
-                        _messages
-                            .lastWhere(
-                              (message) => message.speaker == 'Coach',
-                              orElse: () => const _CoachMessage('Coach', ''),
-                            )
-                            .text,
-                      ),
-                icon: const Icon(Icons.volume_up_outlined),
-              ),
-            ],
-          ),
-          SwitchListTile(
-            contentPadding: EdgeInsets.zero,
-            value: _voiceConversation,
-            onChanged: _sending
-                ? null
-                : (enabled) => _setVoiceConversation(enabled),
-            title: const Text('Voice conversation'),
-            subtitle: const Text(
-              'Speech recognition and device text-to-speech. Review and confirm every change.',
             ),
-          ),
-          if (_voiceStatus != null)
-            Padding(
-              padding: const EdgeInsets.only(bottom: 8),
-              child: Text(_voiceStatus!, style: const TextStyle(color: ice)),
-            ),
-          for (final message in _messages.take(20))
-            Padding(
-              padding: const EdgeInsets.symmetric(vertical: 5),
-              child: SelectableText('${message.speaker}: ${message.text}'),
-            ),
-          TextField(
-            controller: _controller,
-            onSubmitted: (_) => send(),
-            maxLength: 1000,
-            maxLines: 2,
-            decoration: InputDecoration(
-              labelText: 'Message coach',
-              suffixIcon: IconButton(
-                onPressed: _sending || widget.busy ? null : send,
-                icon: const Icon(Icons.send),
-              ),
-            ),
-          ),
-          if (_sending) const LinearProgressIndicator(),
-          const Text(
-            'Voice is processed by the device speech service. The coach uses '
-            'local rules; public search is separate and always asks first.',
-            style: TextStyle(fontSize: 12, color: ice),
           ),
         ],
       ),
-    ),
-  );
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final name = text(_data.coachProfile, 'coach_name', 'Spidey');
+    final disabled = _sending || widget.busy;
+    return Center(
+      child: ConstrainedBox(
+        constraints: const BoxConstraints(maxWidth: 840),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            if (!widget.callMode)
+              Container(
+                padding: const EdgeInsets.fromLTRB(16, 10, 12, 10),
+                decoration: const BoxDecoration(
+                  color: panel,
+                  border: Border(bottom: BorderSide(color: border)),
+                ),
+                child: Row(
+                  children: [
+                    const CircleAvatar(
+                      radius: 23,
+                      backgroundImage: AssetImage('assets/logo.png'),
+                    ),
+                    const SizedBox(width: 12),
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            name,
+                            overflow: TextOverflow.ellipsis,
+                            style: const TextStyle(
+                              fontSize: 19,
+                              fontWeight: FontWeight.w700,
+                            ),
+                          ),
+                          const Text(
+                            'Your personal coach',
+                            style: TextStyle(color: ice, fontSize: 12),
+                          ),
+                        ],
+                      ),
+                    ),
+                    IconButton.filled(
+                      tooltip: 'Call coach',
+                      onPressed: disabled || widget.onCall == null
+                          ? null
+                          : _openCall,
+                      style: IconButton.styleFrom(
+                        backgroundColor: crimson,
+                        foregroundColor: Colors.white,
+                      ),
+                      icon: const Icon(Icons.call),
+                    ),
+                    IconButton(
+                      tooltip: 'Read last reply',
+                      onPressed: disabled
+                          ? null
+                          : () {
+                              final replies = _messages.where(
+                                (m) => m.speaker == 'Coach',
+                              );
+                              if (replies.isNotEmpty) {
+                                unawaited(_speak(replies.last.text));
+                              }
+                            },
+                      icon: const Icon(Icons.volume_up_outlined),
+                    ),
+                    IconButton(
+                      tooltip: 'Coach settings',
+                      onPressed: disabled ? null : widget.onSettings,
+                      icon: const Icon(Icons.more_vert),
+                    ),
+                  ],
+                ),
+              ),
+            Expanded(
+              child: LayoutBuilder(
+                builder: (context, constraints) => ListView.builder(
+                  reverse: true,
+                  padding: const EdgeInsets.fromLTRB(14, 20, 14, 12),
+                  itemCount: _messages.length + (_sending ? 1 : 0),
+                  itemBuilder: (context, index) {
+                    if (_sending && index == 0) {
+                      return const Padding(
+                        padding: EdgeInsets.all(12),
+                        child: Text('Thinking…', style: TextStyle(color: ice)),
+                      );
+                    }
+                    final offset = index - (_sending ? 1 : 0);
+                    return _bubble(
+                      _messages[_messages.length - 1 - offset],
+                      constraints.maxWidth,
+                    );
+                  },
+                ),
+              ),
+            ),
+            if (_pending != null)
+              Container(
+                margin: const EdgeInsets.symmetric(horizontal: 14, vertical: 6),
+                padding: const EdgeInsets.all(12),
+                decoration: BoxDecoration(
+                  color: panel,
+                  border: Border.all(color: crimson),
+                  borderRadius: BorderRadius.circular(16),
+                ),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Text(
+                      _pending!.description,
+                      maxLines: 3,
+                      overflow: TextOverflow.ellipsis,
+                      style: const TextStyle(fontWeight: FontWeight.w600),
+                    ),
+                    const SizedBox(height: 6),
+                    Row(
+                      children: [
+                        Expanded(
+                          child: OutlinedButton(
+                            onPressed: disabled ? null : () => send('no'),
+                            child: const Text('Cancel'),
+                          ),
+                        ),
+                        const SizedBox(width: 8),
+                        Expanded(
+                          child: FilledButton(
+                            onPressed: disabled ? null : () => send('yes'),
+                            child: const Text('Confirm'),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ],
+                ),
+              ),
+            if (_voiceStatus != null && (_listening || widget.callMode))
+              Padding(
+                padding: const EdgeInsets.fromLTRB(16, 0, 16, 5),
+                child: Text(
+                  _voiceStatus!,
+                  maxLines: 2,
+                  overflow: TextOverflow.ellipsis,
+                  style: const TextStyle(fontSize: 12, color: ice),
+                ),
+              ),
+            if (!widget.callMode && _messages.length <= 1)
+              SingleChildScrollView(
+                scrollDirection: Axis.horizontal,
+                padding: const EdgeInsets.symmetric(horizontal: 14),
+                child: Row(
+                  children: [
+                    for (final suggestion in [
+                      'List tasks',
+                      'How am I doing?',
+                      'List projects',
+                    ])
+                      Padding(
+                        padding: const EdgeInsets.only(right: 8),
+                        child: ActionChip(
+                          label: Text(suggestion),
+                          onPressed: disabled
+                              ? null
+                              : () => send(suggestion.replaceAll('?', '')),
+                        ),
+                      ),
+                  ],
+                ),
+              ),
+            SafeArea(
+              top: false,
+              bottom: false,
+              child: Container(
+                padding: const EdgeInsets.fromLTRB(12, 8, 12, 10),
+                color: midnight,
+                child: DecoratedBox(
+                  decoration: BoxDecoration(
+                    color: panel,
+                    border: Border.all(color: border),
+                    borderRadius: BorderRadius.circular(28),
+                  ),
+                  child: Row(
+                    crossAxisAlignment: CrossAxisAlignment.end,
+                    children: [
+                      IconButton(
+                        tooltip: _listening
+                            ? 'Stop listening'
+                            : 'Speak a message',
+                        onPressed: disabled
+                            ? null
+                            : () async {
+                                if (_listening ||
+                                    (widget.callMode && _voiceConversation)) {
+                                  await _setVoiceConversation(false);
+                                } else if (widget.callMode) {
+                                  await _setVoiceConversation(true);
+                                } else {
+                                  await _listen();
+                                }
+                              },
+                        icon: Icon(
+                          _listening
+                              ? Icons.mic
+                              : (widget.callMode && !_voiceConversation
+                                    ? Icons.mic_off
+                                    : Icons.mic_none),
+                          color: _listening ? crimson : ice,
+                        ),
+                      ),
+                      Expanded(
+                        child: TextField(
+                          controller: _controller,
+                          minLines: 1,
+                          maxLines: 4,
+                          maxLength: 1000,
+                          keyboardType: TextInputType.multiline,
+                          onSubmitted: (_) => send(),
+                          decoration: InputDecoration(
+                            hintText: 'Message $name…',
+                            isDense: true,
+                            counterText: '',
+                            filled: false,
+                            border: InputBorder.none,
+                            enabledBorder: InputBorder.none,
+                            focusedBorder: InputBorder.none,
+                            contentPadding: EdgeInsets.symmetric(vertical: 14),
+                          ),
+                        ),
+                      ),
+                      IconButton(
+                        tooltip: 'Send message',
+                        onPressed: disabled ? null : () => send(),
+                        color: Colors.white,
+                        style: IconButton.styleFrom(backgroundColor: crimson),
+                        icon: const Icon(Icons.arrow_upward_rounded),
+                      ),
+                      const SizedBox(width: 4),
+                    ],
+                  ),
+                ),
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
 }

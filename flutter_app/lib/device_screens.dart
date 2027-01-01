@@ -2,6 +2,7 @@ import 'dart:async';
 
 // ignore: deprecated_member_use
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 
 import 'api.dart';
 import 'coach.dart';
@@ -155,9 +156,9 @@ class _ReminderSettingsScreenState extends State<ReminderSettingsScreen>
                 const Text(
                   'When enabled, this device schedules a private reminder five '
                   'minutes after an open task is due. It opens an incoming-call '
-                  'screen with a voice conversation. Reminders use only task '
-                  'due times already in your Cloudflare workspace and are '
-                  'scheduled locally on this device.',
+                  'screen while the app is active. When closed, use Answer or '
+                  'In 1/2 hours on the notification. During the call you can ask '
+                  'to be called back later. Timing depends on OS settings.',
                 ),
                 SwitchListTile(
                   contentPadding: EdgeInsets.zero,
@@ -231,6 +232,8 @@ class AccountabilityCallScreen extends StatefulWidget {
   final DeviceServices devices;
   final Future<bool> Function(String, String, [Json?]) update;
   final Future<bool> Function(String, String) confirm;
+  final List<CoachMessage>? history;
+  final bool outgoing, autoAnswer;
   const AccountabilityCallScreen({
     super.key,
     required this.callKey,
@@ -239,6 +242,9 @@ class AccountabilityCallScreen extends StatefulWidget {
     required this.devices,
     required this.update,
     required this.confirm,
+    this.history,
+    this.outgoing = false,
+    this.autoAnswer = false,
   });
 
   @override
@@ -247,48 +253,79 @@ class AccountabilityCallScreen extends StatefulWidget {
 }
 
 class _AccountabilityCallScreenState extends State<AccountabilityCallScreen>
-    with WidgetsBindingObserver {
+    with SingleTickerProviderStateMixin, WidgetsBindingObserver {
   Timer? _clock;
+  Timer? _ringTimeout;
   DateTime? _started;
   bool _answered = false;
   bool _deviceLocked = true;
   bool _allowPop = false;
+  bool _closed = false;
+  bool _deferred = false;
+  bool _snoozing = false;
   int _elapsed = 0;
   String? _error;
+  late final AnimationController _ring;
   String get _taskId => widget.callKey.split('@').first;
   String get _coachName =>
-      text(widget.data.coachProfile, 'coach_name', 'Atomic Habit');
-  Json? get _task {
-    for (final task in widget.data.tasks) {
-      if (task['id'] == _taskId) return task;
-    }
-    return null;
-  }
+      text(widget.data.coachProfile, 'coach_name', 'Spidey');
+  bool get _realTask => !widget.outgoing && !isStandaloneCall(widget.callKey);
 
   @override
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
+    _ring = AnimationController(
+      vsync: this,
+      duration: const Duration(milliseconds: 1300),
+    );
     _deviceLocked = widget.devices.supportsFullScreenCalls;
+    if (widget.outgoing || widget.autoAnswer) {
+      _answered = true;
+      if (!_deviceLocked) _startClock();
+    } else {
+      _ring.repeat(reverse: true);
+      unawaited(_startRinging());
+      _ringTimeout = Timer(const Duration(seconds: 45), _close);
+    }
     unawaited(_refreshDeviceLockState());
   }
 
-  @override
-  void dispose() {
-    WidgetsBinding.instance.removeObserver(this);
-    _clock?.cancel();
-    super.dispose();
+  static const _ringChannel = MethodChannel('atomic_habit/call');
+
+  Future<void> _startRinging() async {
+    try {
+      await HapticFeedback.mediumImpact();
+      await _ringChannel.invokeMethod<void>('ring');
+    } catch (_) {
+      try {
+        await SystemSound.play(SystemSoundType.alert);
+      } catch (_) {}
+    }
+    if (!mounted || _answered || _closed) await _stopRinging();
+  }
+
+  Future<void> _stopRinging() async {
+    try {
+      await _ringChannel.invokeMethod<void>('stop');
+    } catch (_) {}
   }
 
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
-    if ((state == AppLifecycleState.inactive ||
-            state == AppLifecycleState.paused) &&
-        widget.devices.supportsFullScreenCalls) {
-      widget.devices.obscureDeviceLockState();
-      if (mounted) setState(() => _deviceLocked = true);
-    } else if (state == AppLifecycleState.resumed) {
+    if (state == AppLifecycleState.inactive ||
+        state == AppLifecycleState.paused) {
+      if (widget.devices.supportsFullScreenCalls) {
+        widget.devices.obscureDeviceLockState();
+        if (mounted) setState(() => _deviceLocked = true);
+      }
+      unawaited(_stopRinging());
+      return;
+    }
+    if (state == AppLifecycleState.resumed) {
       unawaited(_refreshDeviceLockState());
+    } else {
+      unawaited(_stopRinging());
     }
   }
 
@@ -312,8 +349,9 @@ class _AccountabilityCallScreenState extends State<AccountabilityCallScreen>
   }
 
   void _startClock() {
-    _started ??= DateTime.now();
-    _clock ??= Timer.periodic(const Duration(seconds: 1), (_) {
+    if (_started != null) return;
+    _started = DateTime.now();
+    _clock = Timer.periodic(const Duration(seconds: 1), (_) {
       final started = _started;
       if (started != null && mounted) {
         setState(() => _elapsed = DateTime.now().difference(started).inSeconds);
@@ -321,206 +359,275 @@ class _AccountabilityCallScreenState extends State<AccountabilityCallScreen>
     });
   }
 
-  Future<void> _answer() async {
+  void _answer() {
+    if (_answered || _closed || !mounted) return;
+    _ringTimeout?.cancel();
+    _ring.stop();
+    unawaited(_stopRinging());
     setState(() => _answered = true);
     if (!_deviceLocked) _startClock();
   }
 
-  Future<void> _close() async {
-    _clock?.cancel();
+  Future<void> _markSeen() async {
+    if (_deferred || _snoozing || widget.outgoing) return;
     try {
       await widget.devices.markCallSeen(widget.callKey);
-    } catch (e) {
+    } catch (error) {
       if (mounted) {
-        setState(() => _error = 'Call receipt could not be saved: $e');
-        return;
+        setState(() => _error = 'Call receipt could not be saved: $error');
       }
     }
-    if (mounted) {
-      setState(() => _allowPop = true);
-      await WidgetsBinding.instance.endOfFrame;
-      if (mounted) Navigator.of(context).pop();
+  }
+
+  Future<DateTime> _snooze(Duration duration) async {
+    _snoozing = true;
+    try {
+      final at = await widget.devices.snoozeCall(
+        widget.callKey,
+        duration,
+        coachName: text(widget.data.coachProfile, 'coach_name', 'Spidey'),
+      );
+      _deferred = true;
+      return at;
+    } finally {
+      _snoozing = false;
     }
   }
+
+  Future<void> _close() async {
+    if (_closed || !mounted) return;
+    _closed = true;
+    _ringTimeout?.cancel();
+    _clock?.cancel();
+    _ring.stop();
+    await _stopRinging();
+    _error = null;
+    await _markSeen();
+    if (!mounted || _error != null) {
+      _closed = false;
+      return;
+    }
+    setState(() => _allowPop = true);
+    await WidgetsBinding.instance.endOfFrame;
+    if (mounted) Navigator.of(context).pop();
+  }
+
+  @override
+  void dispose() {
+    _clock?.cancel();
+    _ringTimeout?.cancel();
+    WidgetsBinding.instance.removeObserver(this);
+    _ring.dispose();
+    unawaited(_stopRinging());
+    if (!_closed && !_deferred && !_snoozing && !widget.outgoing) {
+      unawaited(_markSeen());
+    }
+    super.dispose();
+  }
+
+  Widget _circleButton(
+    String label,
+    IconData icon,
+    Color color,
+    VoidCallback action,
+  ) => Semantics(
+    button: true,
+    label: label,
+    child: IconButton.filled(
+      tooltip: label,
+      onPressed: action,
+      style: IconButton.styleFrom(
+        backgroundColor: color,
+        foregroundColor: Colors.white,
+        minimumSize: const Size(72, 72),
+      ),
+      icon: Icon(icon, size: 30),
+    ),
+  );
+
+  Widget _avatar(double size) => Container(
+    width: size,
+    height: size,
+    decoration: BoxDecoration(
+      shape: BoxShape.circle,
+      color: panel,
+      border: Border.all(color: crimson, width: 2),
+      boxShadow: [
+        BoxShadow(color: crimson.withValues(alpha: .30), blurRadius: 28),
+      ],
+    ),
+    child: ClipOval(child: Image.asset('assets/logo.png', fit: BoxFit.cover)),
+  );
 
   @override
   Widget build(BuildContext context) {
     final name = _coachName;
-    final taskTitle = _deviceLocked || _task == null
-        ? null
-        : text(_task!, 'title');
     final time =
-        '${(_elapsed ~/ 60).toString().padLeft(2, '0')}:'
-        '${(_elapsed % 60).toString().padLeft(2, '0')}';
-    return PopScope(
-      canPop: !_deviceLocked || _allowPop,
-      child: Scaffold(
-        appBar: AppBar(
-          title: Text(
-            _answered ? 'Accountability call · $time' : 'Incoming call',
-          ),
-          automaticallyImplyLeading: false,
-          actions: [
-            if (_answered && !_deviceLocked)
-              IconButton(
-                tooltip: 'End call',
+        '${(_elapsed ~/ 60).toString().padLeft(2, '0')}:${(_elapsed % 60).toString().padLeft(2, '0')}';
+    final privateView = Center(
+      child: Padding(
+        padding: const EdgeInsets.all(24),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            _avatar(112),
+            const SizedBox(height: 20),
+            Text(
+              _answered ? 'Call connected' : '$name is calling',
+              style: const TextStyle(fontSize: 26, fontWeight: FontWeight.bold),
+            ),
+            const SizedBox(height: 12),
+            Text(
+              _answered
+                  ? 'Unlock your phone to continue this private check-in.'
+                  : 'Task details stay hidden until your phone is unlocked.',
+              textAlign: TextAlign.center,
+            ),
+            const SizedBox(height: 28),
+            if (_answered)
+              OutlinedButton.icon(
                 onPressed: _close,
                 icon: const Icon(Icons.call_end),
+                label: const Text('End call'),
+              )
+            else
+              Wrap(
+                spacing: 16,
+                children: [
+                  FilledButton.icon(
+                    style: FilledButton.styleFrom(
+                      backgroundColor: Colors.green,
+                    ),
+                    onPressed: _answer,
+                    icon: const Icon(Icons.call),
+                    label: const Text('Answer'),
+                  ),
+                  OutlinedButton.icon(
+                    onPressed: _close,
+                    icon: const Icon(Icons.call_end),
+                    label: const Text('Decline'),
+                  ),
+                ],
+              ),
+            if (_error != null)
+              Padding(
+                padding: const EdgeInsets.only(top: 16),
+                child: Text(
+                  _error!,
+                  style: const TextStyle(color: Colors.redAccent),
+                ),
               ),
           ],
         ),
-        body: SafeArea(
-          child: Center(
-            child: _deviceLocked
-                ? Padding(
-                    padding: const EdgeInsets.all(24),
-                    child: Column(
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        CircleAvatar(
-                          radius: 54,
-                          backgroundColor: crimson,
-                          child: Icon(
-                            _answered ? Icons.lock_outline : Icons.call,
-                            size: 44,
-                          ),
-                        ),
-                        const SizedBox(height: 20),
-                        Text(
-                          _answered ? 'Call connected' : '$name is calling',
-                          style: const TextStyle(
-                            fontSize: 26,
-                            fontWeight: FontWeight.bold,
-                          ),
-                        ),
-                        const SizedBox(height: 12),
-                        Text(
-                          _answered
-                              ? 'Unlock your phone to continue this private check-in.'
-                              : 'Task details stay hidden until your phone is unlocked.',
-                          textAlign: TextAlign.center,
-                        ),
-                        const SizedBox(height: 28),
-                        if (_answered)
-                          OutlinedButton.icon(
-                            onPressed: _close,
-                            icon: const Icon(Icons.call_end),
-                            label: const Text('End call'),
-                          )
-                        else
-                          Wrap(
-                            spacing: 16,
-                            children: [
-                              FilledButton.icon(
-                                style: FilledButton.styleFrom(
-                                  backgroundColor: Colors.green,
-                                ),
-                                onPressed: _answer,
-                                icon: const Icon(Icons.call),
-                                label: const Text('Answer'),
-                              ),
-                              OutlinedButton.icon(
-                                onPressed: _close,
-                                icon: const Icon(Icons.call_end),
-                                label: const Text('Decline'),
-                              ),
-                            ],
-                          ),
-                        if (_error != null)
-                          Padding(
-                            padding: const EdgeInsets.only(top: 16),
-                            child: Text(
-                              _error!,
-                              style: const TextStyle(color: Colors.redAccent),
-                            ),
-                          ),
-                      ],
-                    ),
-                  )
-                : _answered
-                ? ListView(
-                    padding: const EdgeInsets.all(16),
-                    children: [
-                      Card(
-                        child: Padding(
-                          padding: const EdgeInsets.all(16),
-                          child: Text(
-                            taskTitle == null
-                                ? '$name is here for a private check-in.'
-                                : '$name is checking in about “$taskTitle”. '
-                                      'Nothing will be changed without your confirmation.',
-                          ),
-                        ),
+      ),
+    );
+    final answeredView = Column(
+      children: [
+        Padding(
+          padding: const EdgeInsets.fromLTRB(16, 12, 16, 8),
+          child: Row(
+            children: [
+              _avatar(52),
+              const SizedBox(width: 12),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      name,
+                      style: const TextStyle(
+                        fontWeight: FontWeight.bold,
+                        fontSize: 20,
                       ),
-                      TypedCoach(
-                        data: widget.data,
-                        busy: false,
-                        update: widget.update,
-                        confirm: widget.confirm,
-                        request: widget.api.request,
-                        initialVoice: true,
-                      ),
-                      if (_error != null)
-                        Text(
-                          _error!,
-                          style: const TextStyle(color: Colors.redAccent),
-                        ),
-                    ],
-                  )
-                : Padding(
-                    padding: const EdgeInsets.all(24),
-                    child: Column(
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        CircleAvatar(
-                          radius: 54,
-                          backgroundColor: crimson,
-                          child: const Icon(Icons.call, size: 44),
-                        ),
-                        const SizedBox(height: 20),
-                        Text(
-                          '$name is calling',
-                          style: const TextStyle(
-                            fontSize: 26,
-                            fontWeight: FontWeight.bold,
-                          ),
-                        ),
-                        if (taskTitle != null)
-                          Padding(
-                            padding: const EdgeInsets.only(top: 8),
-                            child: Text('Task check-in · $taskTitle'),
-                          ),
-                        const SizedBox(height: 28),
-                        Wrap(
-                          spacing: 16,
-                          children: [
-                            FilledButton.icon(
-                              style: FilledButton.styleFrom(
-                                backgroundColor: Colors.green,
-                              ),
-                              onPressed: _answer,
-                              icon: const Icon(Icons.call),
-                              label: const Text('Answer'),
-                            ),
-                            OutlinedButton.icon(
-                              onPressed: _close,
-                              icon: const Icon(Icons.call_end),
-                              label: const Text('Decline'),
-                            ),
-                          ],
-                        ),
-                        if (_error != null)
-                          Padding(
-                            padding: const EdgeInsets.only(top: 16),
-                            child: Text(
-                              _error!,
-                              style: const TextStyle(color: Colors.redAccent),
-                            ),
-                          ),
-                      ],
+                      overflow: TextOverflow.ellipsis,
                     ),
-                  ),
+                    Text(time, style: const TextStyle(color: ice)),
+                  ],
+                ),
+              ),
+              _circleButton('End call', Icons.call_end, crimson, _close),
+            ],
           ),
+        ),
+        Expanded(
+          child: TypedCoach(
+            data: widget.data,
+            busy: false,
+            update: widget.update,
+            confirm: widget.confirm,
+            request: widget.api.request,
+            initialVoice: true,
+            callMode: true,
+            active: true,
+            onSnooze: _snooze,
+            onCallbackScheduled: _close,
+            history: widget.history,
+            taskId: _realTask ? _taskId : null,
+          ),
+        ),
+      ],
+    );
+    final incomingView = Column(
+      children: [
+        const Spacer(),
+        AnimatedBuilder(
+          animation: _ring,
+          builder: (context, child) {
+            final scale = MediaQuery.disableAnimationsOf(context)
+                ? 1.0
+                : 1 + _ring.value * .16;
+            return Transform.scale(scale: scale, child: child);
+          },
+          child: _avatar(132),
+        ),
+        const SizedBox(height: 20),
+        Text(
+          name,
+          style: const TextStyle(fontSize: 30, fontWeight: FontWeight.w700),
+        ),
+        if (_error != null)
+          Padding(
+            padding: const EdgeInsets.only(top: 12),
+            child: Text(
+              _error!,
+              style: const TextStyle(color: Colors.redAccent),
+            ),
+          ),
+        const Spacer(),
+        Padding(
+          padding: const EdgeInsets.fromLTRB(30, 12, 30, 54),
+          child: Row(
+            mainAxisAlignment: MainAxisAlignment.spaceEvenly,
+            children: [
+              _circleButton('Decline', Icons.call_end, crimson, _close),
+              _circleButton(
+                'Answer',
+                Icons.call,
+                const Color(0xff248657),
+                _answer,
+              ),
+            ],
+          ),
+        ),
+      ],
+    );
+
+    return PopScope(
+      canPop: !_deviceLocked || _allowPop,
+      child: Scaffold(
+        backgroundColor: midnight,
+        body: Stack(
+          fit: StackFit.expand,
+          children: [
+            CustomPaint(painter: WebMotifPainter()),
+            SafeArea(
+              child: _deviceLocked
+                  ? privateView
+                  : _answered
+                  ? answeredView
+                  : incomingView,
+            ),
+          ],
         ),
       ),
     );

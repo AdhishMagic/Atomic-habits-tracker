@@ -10,7 +10,10 @@ import 'package:timezone/data/latest_all.dart' as tz_data;
 import 'package:timezone/timezone.dart' as tz;
 
 import 'api.dart';
-import 'models.dart';
+import 'callback_logic.dart';
+
+export 'callback_logic.dart'
+    show callReminderPlan, dueCallKeys, isStandaloneCall;
 
 const focusPlatform = MethodChannel('atomic_habit/focus');
 const detoxPlatform = MethodChannel('atomic_habit/detox');
@@ -23,6 +26,9 @@ class DeviceServices {
   static const _scheduledFullScreenKey =
       'atomic_habit_call_reminders_full_screen';
   static const _receiptsKey = 'atomic_habit_call_reminders_receipts';
+  static const _snoozesKey = 'spidey_call_snooze_until';
+  static const _scheduleVersionKey = 'spidey_call_schedule_version';
+  Future<void> _reminderWork = Future.value();
   final FlutterLocalNotificationsPlugin _notifications;
   final SharedPreferencesAsync _preferences;
   Future<void>? _initializing;
@@ -30,18 +36,17 @@ class DeviceServices {
   bool callRemindersEnabled = false;
   bool fullScreenCallsEnabled = false;
   bool? _deviceLocked;
-  void Function(String callKey)? _onIncomingCall;
-  String? _pendingCallKey;
-
+  void Function(String callKey, String? action)? _onIncomingCall;
+  ({String key, String? action})? _pendingCall;
   bool get supportsFullScreenCalls => !kIsWeb && Platform.isAndroid;
   bool get deviceLocked => supportsFullScreenCalls && _deviceLocked != false;
 
-  set onIncomingCall(void Function(String callKey)? callback) {
+  set onIncomingCall(void Function(String callKey, String? action)? callback) {
     _onIncomingCall = callback;
-    final pending = _pendingCallKey;
+    final pending = _pendingCall;
     if (callback != null && pending != null) {
-      _pendingCallKey = null;
-      callback(pending);
+      _pendingCall = null;
+      callback(pending.key, pending.action);
     }
   }
 
@@ -79,9 +84,9 @@ class DeviceServices {
       throw StateError('Local notifications could not be initialized.');
     }
     final launch = await _notifications.getNotificationAppLaunchDetails();
-    final payload = launch?.notificationResponse?.payload;
-    if (launch?.didNotificationLaunchApp == true && payload != null) {
-      _handlePayload(payload);
+    final response = launch?.notificationResponse;
+    if (launch?.didNotificationLaunchApp == true && response != null) {
+      _handleResponse(response);
     }
     await refreshDeviceLockState();
   }
@@ -173,79 +178,118 @@ class DeviceServices {
     await _notifications.cancel(id: 7001);
   }
 
+  // Serialize alarm reconciliation, snoozes and receipts to avoid an automatic
+  // sync replacing a just-created callback or reviving a completed call.
+  Future<T> _serial<T>(Future<T> Function() work) {
+    final result = _reminderWork.then((_) => work());
+    _reminderWork = result.then<void>(
+      (_) {},
+      onError: (Object _, StackTrace _) {},
+    );
+    return result;
+  }
+
+  Future<bool> _fullScreenIntentEnabled() async {
+    if (!supportsFullScreenCalls ||
+        !callRemindersEnabled ||
+        !fullScreenCallsEnabled) {
+      return false;
+    }
+    return shouldUseFullScreenIntent(
+      optedIn: fullScreenCallsEnabled,
+      permissionGranted: await canUseFullScreenIntent(),
+    );
+  }
+
+  Future<void> _scheduleCall(
+    String key,
+    DateTime at,
+    String coachName, {
+    required bool fullScreenIntent,
+  }) async {
+    final now = DateTime.now();
+    await _notifications.zonedSchedule(
+      id: stableNotificationId(key),
+      title: '$coachName is calling',
+      body: 'Answer for a private check-in, or call back later.',
+      scheduledDate: tz.TZDateTime.from(
+        at.isAfter(now) ? at : now.add(const Duration(seconds: 2)),
+        tz.local,
+      ),
+      notificationDetails: NotificationDetails(
+        android: AndroidNotificationDetails(
+          'atomic_habit_accountability',
+          'Accountability reminders',
+          channelDescription:
+              'Optional reminders for open tasks past their due time.',
+          importance: Importance.high,
+          priority: Priority.high,
+          category: fullScreenIntent
+              ? AndroidNotificationCategory.call
+              : AndroidNotificationCategory.reminder,
+          visibility: NotificationVisibility.private,
+          icon: 'ic_stat_notification',
+          fullScreenIntent: fullScreenIntent,
+          actions: [
+            AndroidNotificationAction(
+              'answer',
+              'Answer',
+              showsUserInterface: true,
+            ),
+            AndroidNotificationAction(
+              'snooze1',
+              'In 1 hour',
+              showsUserInterface: true,
+            ),
+            AndroidNotificationAction(
+              'snooze2',
+              'In 2 hours',
+              showsUserInterface: true,
+            ),
+          ],
+        ),
+        windows: WindowsNotificationDetails(),
+      ),
+      // User-visible reminder, not an emergency or phone alarm. The OS may delay it.
+      androidScheduleMode: AndroidScheduleMode.inexactAllowWhileIdle,
+      payload: 'call:${Uri.encodeComponent(key)}',
+    );
+  }
+
   Future<void> syncCallReminders(
     List<Json> tasks, {
-    String coachName = 'Atomic Habit',
-  }) async {
+    String coachName = 'Spidey',
+  }) => _serial(() async {
     await initialize();
     final previous = await _readStringMap(_scheduledKey);
     final receipts = await _readIntMap(_receiptsKey);
-    var fullScreenIntent = false;
-    if (supportsFullScreenCalls &&
-        callRemindersEnabled &&
-        fullScreenCallsEnabled) {
-      fullScreenIntent = shouldUseFullScreenIntent(
-        optedIn: fullScreenCallsEnabled,
-        permissionGranted: await canUseFullScreenIntent(),
-      );
-    }
+    final snoozes = await _readIntMap(_snoozesKey);
+    final fullScreenIntent = await _fullScreenIntentEnabled();
     final fullScreenModeChanged =
         await _preferences.getBool(_scheduledFullScreenKey) != fullScreenIntent;
     final now = DateTime.now();
-    final candidates = <({String key, DateTime at})>[];
-    if (callRemindersEnabled) {
-      for (final task in tasks) {
-        final due = text(task, 'due_at');
-        if (task['deleted_at'] != null ||
-            text(task, 'status') == 'done' ||
-            due.length != 16) {
-          continue;
-        }
-        final parsed = DateTime.tryParse('$due:00+05:30');
-        if (parsed == null) continue;
-        final at = parsed.add(const Duration(minutes: 5));
-        if (at.isBefore(now.subtract(const Duration(hours: 24))) ||
-            at.isAfter(now.add(const Duration(days: 30)))) {
-          continue;
-        }
-        final key = '${text(task, 'id')}@$due';
-        if (receipts.containsKey(key)) continue;
-        candidates.add((key: key, at: at));
-      }
-    }
-    candidates.sort((a, b) => a.at.compareTo(b.at));
-    final rows = candidates.take(64).toList();
+    final candidates = callReminderPlan(
+      tasks,
+      receipts.keys.toSet(),
+      snoozes,
+      now,
+    );
+    final rows = callRemindersEnabled
+        ? candidates.take(64).toList()
+        : <({String key, DateTime at})>[];
     final next = <String, int>{};
+    final migrate = (await _preferences.getInt(_scheduleVersionKey) ?? 0) != 2;
     for (final item in rows) {
       final id = stableNotificationId(item.key);
       next[item.key] = id;
-      if (previous[item.key] == id && !fullScreenModeChanged) continue;
-      await _notifications.zonedSchedule(
-        id: id,
-        title: '$coachName is calling',
-        body: 'Time for a private accountability check-in.',
-        scheduledDate: tz.TZDateTime.from(
-          item.at.isBefore(now) ? now.add(const Duration(seconds: 2)) : item.at,
-          tz.local,
-        ),
-        notificationDetails: NotificationDetails(
-          android: AndroidNotificationDetails(
-            'atomic_habit_accountability',
-            'Accountability reminders',
-            channelDescription:
-                'Optional reminders for open tasks past their due time.',
-            importance: Importance.high,
-            priority: Priority.high,
-            category: fullScreenIntent
-                ? AndroidNotificationCategory.call
-                : AndroidNotificationCategory.reminder,
-            visibility: NotificationVisibility.private,
-            icon: 'ic_stat_notification',
-            fullScreenIntent: fullScreenIntent,
-          ),
-        ),
-        androidScheduleMode: AndroidScheduleMode.inexactAllowWhileIdle,
-        payload: 'call:${Uri.encodeComponent(item.key)}',
+      if (!migrate && previous[item.key] == id && !fullScreenModeChanged) {
+        continue;
+      }
+      await _scheduleCall(
+        item.key,
+        item.at,
+        coachName,
+        fullScreenIntent: fullScreenIntent,
       );
     }
     for (final entry in previous.entries) {
@@ -253,11 +297,69 @@ class DeviceServices {
         await _notifications.cancel(id: entry.value);
       }
     }
+    // Remove snoozes for completed/deleted/rescheduled tasks or disabled reminders.
+    final validKeys = candidates.map((item) => item.key).toSet();
+    snoozes.removeWhere(
+      (key, _) => !callRemindersEnabled || !validKeys.contains(key),
+    );
+    await _preferences.setString(_snoozesKey, jsonEncode(snoozes));
     await _preferences.setString(_scheduledKey, jsonEncode(next));
     await _preferences.setBool(_scheduledFullScreenKey, fullScreenIntent);
+    await _preferences.setInt(_scheduleVersionKey, 2);
+  });
+
+  Future<List<String>> readyCalls(List<Json> tasks, {DateTime? clock}) =>
+      _serial(() async {
+        await initialize();
+        if (!callRemindersEnabled) return <String>[];
+        final receipts = await _readIntMap(_receiptsKey);
+        final snoozes = await _readIntMap(_snoozesKey);
+        return dueCallKeys(
+          tasks,
+          receipts.keys.toSet(),
+          clock ?? DateTime.now(),
+          snoozes: snoozes,
+        );
+      });
+
+  Future<String?> foregroundDueCall(List<Json> tasks, {DateTime? clock}) async {
+    final ready = await readyCalls(tasks, clock: clock);
+    return ready.isEmpty ? null : ready.first;
   }
 
-  Future<void> markCallSeen(String key) async {
+  /// Persist the new callback separately from the task deadline. No server write.
+  Future<DateTime> snoozeCall(
+    String key,
+    Duration delay, {
+    String coachName = 'Spidey',
+  }) => _serial(() async {
+    await initialize();
+    if (!callRemindersEnabled) throw StateError('Enable call reminders first.');
+    if (delay < const Duration(minutes: 1) ||
+        delay > const Duration(hours: 24)) {
+      throw ArgumentError('Choose a callback between 1 minute and 24 hours.');
+    }
+    final at = DateTime.now().add(delay);
+    final snoozes = await _readIntMap(_snoozesKey);
+    final schedule = await _readIntMap(_scheduledKey);
+    final receipts = await _readIntMap(_receiptsKey);
+    // Schedule under the same notification ID: the old alarm is replaced, not duplicated.
+    await _scheduleCall(
+      key,
+      at,
+      coachName,
+      fullScreenIntent: await _fullScreenIntentEnabled(),
+    );
+    snoozes[key] = at.millisecondsSinceEpoch;
+    schedule[key] = stableNotificationId(key);
+    receipts.remove(key);
+    await _preferences.setString(_snoozesKey, jsonEncode(snoozes));
+    await _preferences.setString(_scheduledKey, jsonEncode(schedule));
+    await _preferences.setString(_receiptsKey, jsonEncode(receipts));
+    return at;
+  });
+
+  Future<void> markCallSeen(String key) => _serial(() async {
     final receipts = await _readIntMap(_receiptsKey);
     receipts[key] = DateTime.now().millisecondsSinceEpoch;
     final cutoff = DateTime.now()
@@ -265,27 +367,37 @@ class DeviceServices {
         .millisecondsSinceEpoch;
     receipts.removeWhere((_, timestamp) => timestamp < cutoff);
     await _preferences.setString(_receiptsKey, jsonEncode(receipts));
+    final snoozes = await _readIntMap(_snoozesKey);
+    snoozes.remove(key);
+    await _preferences.setString(_snoozesKey, jsonEncode(snoozes));
     final scheduled = await _readStringMap(_scheduledKey);
     final id = scheduled.remove(key);
     if (id != null) await _notifications.cancel(id: id);
     await _preferences.setString(_scheduledKey, jsonEncode(scheduled));
-  }
+  });
+
+  Future<void> cancelCallReminders() => _serial(() async {
+    await initialize();
+    final scheduled = await _readIntMap(_scheduledKey);
+    for (final id in scheduled.values) {
+      await _notifications.cancel(id: id);
+    }
+    await _preferences.setString(_scheduledKey, '{}');
+    await _preferences.setString(_snoozesKey, '{}');
+    await _preferences.setString(_receiptsKey, '{}');
+  });
 
   void _handleResponse(NotificationResponse response) {
     final payload = response.payload;
-    if (payload != null) _handlePayload(payload);
-  }
-
-  void _handlePayload(String payload) {
-    if (!payload.startsWith('call:')) return;
+    if (payload == null || !payload.startsWith('call:')) return;
     final key = Uri.decodeComponent(payload.substring(5));
-    final taskId = key.split('@').first;
-    if (taskId.isEmpty) return;
+    if (key.split('@').first.isEmpty) return;
+    final action = response.actionId;
     final callback = _onIncomingCall;
     if (callback == null) {
-      _pendingCallKey = key;
+      _pendingCall = (key: key, action: action);
     } else {
-      callback(key);
+      callback(key, action);
     }
   }
 

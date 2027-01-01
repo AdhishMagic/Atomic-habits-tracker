@@ -90,7 +90,10 @@ class _WorkspaceState extends State<Workspace> with WidgetsBindingObserver {
   final password = TextEditingController();
   bool visible = false;
   String? deviceError;
-  String? _pendingCallKey;
+  final coachHistory = <CoachMessage>[];
+  bool _callOpen = false;
+  String? _queuedCallKey;
+  String? _queuedCallAction;
   final pages = const [
     'Today',
     'Tasks',
@@ -166,23 +169,24 @@ class _WorkspaceState extends State<Workspace> with WidgetsBindingObserver {
     setState(() {});
   }
 
-  void _handleIncomingCall(String key) {
-    _pendingCallKey = key;
+  void _handleIncomingCall(String key, String? action) {
+    _queuedCallKey = key;
+    _queuedCallAction = action;
     final devices = widget.devices;
     if (devices?.supportsFullScreenCalls == true) {
       devices!.obscureDeviceLockState();
       if (mounted) setState(() {});
       unawaited(_refreshPrivacyLockState());
     }
-    _openPendingCall();
-  }
-
-  void _openPendingCall() {
-    final key = _pendingCallKey;
-    if (key == null || busy || !signedIn || state == null || !mounted) return;
-    _pendingCallKey = null;
     WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (mounted) unawaited(_openCall(key));
+      if (!mounted) return;
+      unawaited(
+        _tryIncomingCall().catchError((Object e) {
+          if (mounted) {
+            setState(() => deviceError = 'Could not open incoming call: $e');
+          }
+        }),
+      );
     });
   }
 
@@ -192,6 +196,9 @@ class _WorkspaceState extends State<Workspace> with WidgetsBindingObserver {
       signedIn = false;
       state = null;
       selected = 0;
+      coachHistory.clear();
+      _queuedCallKey = null;
+      _queuedCallAction = null;
     }
     error = e is ApiException
         ? e.message
@@ -210,7 +217,7 @@ class _WorkspaceState extends State<Workspace> with WidgetsBindingObserver {
     }
     if (mounted) {
       setState(() => busy = false);
-      _openPendingCall();
+      unawaited(_tryIncomingCall());
     }
   }
 
@@ -231,7 +238,7 @@ class _WorkspaceState extends State<Workspace> with WidgetsBindingObserver {
     } finally {
       if (mounted) {
         setState(() => busy = false);
-        _openPendingCall();
+        unawaited(_tryIncomingCall());
       }
     }
   }
@@ -250,7 +257,7 @@ class _WorkspaceState extends State<Workspace> with WidgetsBindingObserver {
     } finally {
       if (mounted) {
         setState(() => busy = false);
-        _openPendingCall();
+        unawaited(_tryIncomingCall());
       }
     }
   }
@@ -287,16 +294,18 @@ class _WorkspaceState extends State<Workspace> with WidgetsBindingObserver {
           'Signed out locally. The server session could not be revoked; it will expire.';
     }
     try {
-      await widget.devices?.syncCallReminders([]);
+      await widget.devices?.cancelCallReminders();
     } catch (e) {
       deviceError = 'Could not cancel local reminders during sign-out: $e';
     } finally {
-      _pendingCallKey = null;
       if (mounted) {
         setState(() {
           signedIn = false;
           state = null;
           selected = 0;
+          coachHistory.clear();
+          _queuedCallKey = null;
+          _queuedCallAction = null;
           busy = false;
         });
       }
@@ -311,27 +320,112 @@ class _WorkspaceState extends State<Workspace> with WidgetsBindingObserver {
         current.tasks,
         coachName: text(current.coachProfile, 'coach_name', 'Atomic Habit'),
       );
-      if (mounted) setState(() => deviceError = devices.initializationError);
+      if (mounted) {
+        setState(() => deviceError = devices.initializationError);
+        await _tryIncomingCall();
+      }
     } catch (e) {
       if (mounted) setState(() => deviceError = 'Reminder sync failed: $e');
     }
   }
 
-  Future<void> _openCall(String key) async {
+  Future<void> _tryIncomingCall() async {
+    if (!mounted ||
+        !signedIn ||
+        _callOpen ||
+        state == null ||
+        WidgetsBinding.instance.lifecycleState != AppLifecycleState.resumed ||
+        ModalRoute.of(context)?.isCurrent != true) {
+      return;
+    }
+    final devices = widget.devices;
+    if (devices == null) return;
+    if (!devices.callRemindersEnabled) {
+      _queuedCallKey = null;
+      _queuedCallAction = null;
+      return;
+    }
+    final ready = await devices.readyCalls(state!.tasks);
+    final queued = _queuedCallKey;
+    final action = _queuedCallAction;
+    final key = queued == null
+        ? (ready.isEmpty ? null : ready.first)
+        : (ready.contains(queued) ? queued : null);
+    if (!mounted ||
+        !signedIn ||
+        _callOpen ||
+        ModalRoute.of(context)?.isCurrent != true) {
+      return;
+    }
+    _queuedCallKey = null;
+    _queuedCallAction = null;
+    if (key == null) return;
+    if (action == 'snooze1' || action == 'snooze2') {
+      final hours = action == 'snooze1' ? 1 : 2;
+      _callOpen = true;
+      try {
+        await devices.snoozeCall(
+          key,
+          Duration(hours: hours),
+          coachName: text(state!.coachProfile, 'coach_name', 'Spidey'),
+        );
+        if (mounted) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            SnackBar(
+              content: Text(
+                'Callback scheduled in $hours ${hours == 1 ? 'hour' : 'hours'}. Task deadline is unchanged.',
+              ),
+            ),
+          );
+        }
+      } finally {
+        _callOpen = false;
+      }
+      return;
+    }
+    await _openCall(key, autoAnswer: action == 'answer');
+  }
+
+  Future<void> _openCall(
+    String key, {
+    bool outgoing = false,
+    bool autoAnswer = false,
+  }) async {
     final current = state;
-    if (!signedIn || current == null || !mounted) return;
-    await Navigator.of(context).push<void>(
-      MaterialPageRoute(
-        builder: (_) => AccountabilityCallScreen(
-          callKey: key,
-          data: current,
-          api: widget.api,
-          devices: widget.devices ?? DeviceServices(),
-          update: update,
-          confirm: confirm,
+    if (!signedIn || current == null || !mounted || _callOpen) return;
+    // A delayed notification for a completed or deleted task must not ring.
+    if (!outgoing &&
+        !isStandaloneCall(key) &&
+        !current.active.any(
+          (task) =>
+              task['id'] == key.split('@').first &&
+              task['status'] != 'done' &&
+              '${task['id']}@${task['due_at']}' == key,
+        )) {
+      await widget.devices?.markCallSeen(key);
+      return;
+    }
+    setState(() => _callOpen = true);
+    try {
+      await Navigator.of(context).push<void>(
+        MaterialPageRoute(
+          builder: (_) => AccountabilityCallScreen(
+            callKey: key,
+            data: current,
+            api: widget.api,
+            devices: widget.devices ?? DeviceServices(),
+            update: update,
+            confirm: confirm,
+            history: coachHistory,
+            outgoing: outgoing,
+            autoAnswer: autoAnswer,
+          ),
         ),
-      ),
-    );
+      );
+    } finally {
+      _callOpen = false;
+      if (mounted) setState(() {});
+    }
     await _handleResume();
   }
 
@@ -795,6 +889,13 @@ class _WorkspaceState extends State<Workspace> with WidgetsBindingObserver {
           update: update,
           askText: askText,
           confirm: confirm,
+          history: coachHistory,
+          active: !_callOpen,
+          onCall: () => _openCall(
+            'manual@${DateTime.now().toIso8601String()}',
+            outgoing: true,
+          ),
+          onReminders: _openReminderSettings,
         );
       case 4:
         return Column(
@@ -946,70 +1047,77 @@ class _WorkspaceState extends State<Workspace> with WidgetsBindingObserver {
       builder: (context, box) {
         final wide = box.maxWidth >= 800;
         return Scaffold(
-          appBar: AppBar(
-            title: Row(
-              children: [
-                Image.asset('assets/logo.png', width: 32),
-                const SizedBox(width: 10),
-                Text(pages[selected]),
-              ],
-            ),
-            actions: [
-              IconButton(
-                tooltip: 'Focus timer',
-                onPressed: widget.devices == null
-                    ? null
-                    : () => Navigator.push(
-                        context,
-                        MaterialPageRoute(
-                          builder: (_) =>
-                              FocusTimerScreen(devices: widget.devices!),
+          appBar: selected == 3
+              ? null
+              : AppBar(
+                  title: Row(
+                    children: [
+                      Image.asset('assets/logo.png', width: 32),
+                      const SizedBox(width: 10),
+                      Text(pages[selected]),
+                    ],
+                  ),
+                  actions: [
+                    IconButton(
+                      tooltip: 'Focus timer',
+                      onPressed: widget.devices == null
+                          ? null
+                          : () => Navigator.push(
+                              context,
+                              MaterialPageRoute(
+                                builder: (_) =>
+                                    FocusTimerScreen(devices: widget.devices!),
+                              ),
+                            ),
+                      icon: const Icon(Icons.timer_outlined),
+                    ),
+                    PopupMenuButton<String>(
+                      tooltip: 'Tools',
+                      onSelected: (action) {
+                        switch (action) {
+                          case 'spreadsheet':
+                            unawaited(_openSpreadsheetTools());
+                            break;
+                          case 'reminders':
+                            unawaited(_openReminderSettings());
+                            break;
+                          case 'detox':
+                            Navigator.push<void>(
+                              context,
+                              MaterialPageRoute(
+                                builder: (_) => const DetoxScreen(),
+                              ),
+                            );
+                            break;
+                        }
+                      },
+                      itemBuilder: (_) => const [
+                        PopupMenuItem(
+                          value: 'spreadsheet',
+                          child: Text('Excel import and export'),
                         ),
-                      ),
-                icon: const Icon(Icons.timer_outlined),
-              ),
-              PopupMenuButton<String>(
-                tooltip: 'Tools',
-                onSelected: (action) {
-                  switch (action) {
-                    case 'spreadsheet':
-                      unawaited(_openSpreadsheetTools());
-                      break;
-                    case 'reminders':
-                      unawaited(_openReminderSettings());
-                      break;
-                    case 'detox':
-                      Navigator.push<void>(
-                        context,
-                        MaterialPageRoute(builder: (_) => const DetoxScreen()),
-                      );
-                      break;
-                  }
-                },
-                itemBuilder: (_) => const [
-                  PopupMenuItem(
-                    value: 'spreadsheet',
-                    child: Text('Excel import and export'),
-                  ),
-                  PopupMenuItem(
-                    value: 'reminders',
-                    child: Text('Reminders and calls'),
-                  ),
-                  PopupMenuItem(value: 'detox', child: Text('Digital detox')),
-                ],
-              ),
-              IconButton(
-                tooltip: 'Sync',
-                onPressed: busy ? null : refresh,
-                icon: const Icon(Icons.refresh),
-              ),
-              IconButton(
-                tooltip: 'Sign out',
-                onPressed: busy ? null : logout,
-                icon: const Icon(Icons.logout),
-              ),
-            ],
-          ),
+                        PopupMenuItem(
+                          value: 'reminders',
+                          child: Text('Reminders and calls'),
+                        ),
+                        PopupMenuItem(
+                          value: 'detox',
+                          child: Text('Digital detox'),
+                        ),
+                      ],
+                    ),
+                    IconButton(
+                      tooltip: 'Sync',
+                      onPressed: busy ? null : refresh,
+                      icon: const Icon(Icons.refresh),
+                    ),
+                    IconButton(
+                      tooltip: 'Sign out',
+                      onPressed: busy ? null : logout,
+                      icon: const Icon(Icons.logout),
+                    ),
+                  ],
+                ),
           floatingActionButton: selected <= 2
               ? FloatingActionButton.extended(
                   onPressed: busy
@@ -1081,6 +1189,12 @@ class _WorkspaceState extends State<Workspace> with WidgetsBindingObserver {
                               child: Text(
                                 'Reconnect to load your private tasks.',
                               ),
+                            )
+                          : selected == 3
+                          ? SafeArea(
+                              top: true,
+                              bottom: false,
+                              child: content(state!),
                             )
                           : RefreshIndicator(
                               onRefresh: refresh,
@@ -1382,14 +1496,14 @@ class _ProjectEditorState extends State<ProjectEditor> {
   );
 }
 
-class CheckIn extends StatefulWidget {
+class CoachPreferencesPanel extends StatefulWidget {
   final TrackerState data;
   final bool busy;
   final Future<bool> Function(String, String, [Json?]) update;
   final Future<Json> Function(String, String, [Json?]) request;
   final Future<String?> Function(String, String, [String]) askText;
   final Future<bool> Function(String, String) confirm;
-  const CheckIn({
+  const CoachPreferencesPanel({
     super.key,
     required this.data,
     required this.busy,
@@ -1399,10 +1513,10 @@ class CheckIn extends StatefulWidget {
     required this.confirm,
   });
   @override
-  State<CheckIn> createState() => _CheckInState();
+  State<CoachPreferencesPanel> createState() => _CheckInState();
 }
 
-class _CheckInState extends State<CheckIn> {
+class _CheckInState extends State<CoachPreferencesPanel> {
   final reflection = TextEditingController();
   String mood = 'okay';
   @override
@@ -1529,14 +1643,100 @@ class _CheckInState extends State<CheckIn> {
             ),
           ),
         ),
-        TypedCoach(
-          data: widget.data,
-          busy: widget.busy,
-          update: widget.update,
-          confirm: widget.confirm,
-          request: widget.request,
-        ),
       ],
     );
   }
+}
+
+class CheckIn extends StatelessWidget {
+  final TrackerState data;
+  final bool busy;
+  final Future<bool> Function(String, String, [Json?]) update;
+  final Future<Json> Function(String, String, [Json?]) request;
+  final Future<String?> Function(String, String, [String]) askText;
+  final Future<bool> Function(String, String) confirm;
+  final List<CoachMessage> history;
+  final bool active;
+  final Future<void> Function() onCall, onReminders;
+  const CheckIn({
+    super.key,
+    required this.data,
+    required this.busy,
+    required this.update,
+    required this.request,
+    required this.askText,
+    required this.confirm,
+    required this.history,
+    required this.active,
+    required this.onCall,
+    required this.onReminders,
+  });
+  @override
+  Widget build(BuildContext context) => TypedCoach(
+    data: data,
+    busy: busy,
+    update: update,
+    confirm: confirm,
+    request: request,
+    history: history,
+    onCall: onCall,
+    active: active,
+    onSettings: () async {
+      await showModalBottomSheet<void>(
+        context: context,
+        isScrollControlled: true,
+        backgroundColor: panel,
+        builder: (sheet) => SafeArea(
+          child: FractionallySizedBox(
+            heightFactor: .85,
+            child: ListView(
+              padding: EdgeInsets.fromLTRB(
+                20,
+                12,
+                20,
+                20 + MediaQuery.viewInsetsOf(sheet).bottom,
+              ),
+              children: [
+                Row(
+                  children: [
+                    const Expanded(
+                      child: Text(
+                        'Coach settings',
+                        style: TextStyle(
+                          fontSize: 22,
+                          fontWeight: FontWeight.w700,
+                        ),
+                      ),
+                    ),
+                    IconButton(
+                      tooltip: 'Close',
+                      onPressed: () => Navigator.pop(sheet),
+                      icon: const Icon(Icons.close),
+                    ),
+                  ],
+                ),
+                ListTile(
+                  leading: const Icon(Icons.notifications_active_outlined),
+                  title: const Text('Reminders and calls'),
+                  trailing: const Icon(Icons.chevron_right),
+                  onTap: () {
+                    Navigator.pop(sheet);
+                    onReminders();
+                  },
+                ),
+                CoachPreferencesPanel(
+                  data: data,
+                  busy: busy,
+                  update: update,
+                  request: request,
+                  askText: askText,
+                  confirm: confirm,
+                ),
+              ],
+            ),
+          ),
+        ),
+      );
+    },
+  );
 }

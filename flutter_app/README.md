@@ -84,6 +84,10 @@ the published app has been checked.
 
 The staging website links to successful Flutter CI runs instead of the legacy production release. Download the Android artifact ZIP and extract `SpideyTracker-Android-Preview.apk`. The launcher and sign-in screen must say **Spidey Tracker Preview**; use only the configured staging test account. Production download links remain unchanged.
 
+## Spidey chat and in-app calls
+
+The Coach tab is a conversation with a pinned composer, distinct message bubbles and a Call button. Check-in, rename, tone and notification controls are in Coach settings. Chat and calls share the in-memory conversation for the signed-in session. Calls use device speech recognition and text-to-speech; explicit confirmation is required for mutations, including missed-task check-ins. Android rings using the chosen system ringtone while the incoming screen is visible. When enabled, an unfinished task due at least five minutes ago can open an incoming call while the app is active. In the background the local notification must be tapped; Android/Windows notification and battery settings can affect timing. You can say “I’m travelling, update me after 1hr” or “Call me in two hours”. The chosen callback is persisted separately from the task due time; the current call ends and a native notification is scheduled even if the UI closes. Android Answer/In 1 hour/In 2 hours notification actions open the app and perform the selected action after sign-in. Reminders for completed/deleted/rescheduled tasks are canceled when the local device syncs. Force-stop, revoked notification permission and OS power limits can prevent or delay delivery, so this is not a guaranteed carrier ringing service. No carrier/WhatsApp call, full-screen permission bypass or AI API key is used.
+
 ## Release status and remaining verification
 Feature code and focused tests are present, but this is not a production release.
 CI run [53116401640](https://github.com/AdhishMagic/Atomic-habits-tracker/actions/runs/53116401640)

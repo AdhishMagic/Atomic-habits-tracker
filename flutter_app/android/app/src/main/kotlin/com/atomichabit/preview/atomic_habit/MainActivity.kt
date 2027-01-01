@@ -3,6 +3,9 @@ package com.atomichabit.preview.atomic_habit
 import android.app.KeyguardManager
 import android.app.NotificationManager
 import android.content.Context
+import android.media.AudioAttributes
+import android.media.Ringtone
+import android.media.RingtoneManager
 import android.os.Build
 import android.provider.Settings
 import android.text.TextUtils
@@ -11,8 +14,56 @@ import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.plugin.common.MethodChannel
 
 class MainActivity : FlutterActivity() {
+    private var coachRingtone: Ringtone? = null
+
+    private fun stopCoachRingtone() {
+        coachRingtone?.stop()
+        coachRingtone = null
+    }
+
+    override fun onPause() {
+        stopCoachRingtone()
+        super.onPause()
+    }
+
+    override fun onDestroy() {
+        stopCoachRingtone()
+        super.onDestroy()
+    }
+
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
+        MethodChannel(flutterEngine.dartExecutor.binaryMessenger, CALL_CHANNEL)
+            .setMethodCallHandler { call, result ->
+                try {
+                    when (call.method) {
+                        "ring" -> {
+                            stopCoachRingtone()
+                            val uri = RingtoneManager.getActualDefaultRingtoneUri(
+                                this, RingtoneManager.TYPE_RINGTONE
+                            )
+                            if (uri != null) {
+                                coachRingtone = RingtoneManager.getRingtone(this, uri)
+                                coachRingtone?.audioAttributes = AudioAttributes.Builder()
+                                    .setUsage(AudioAttributes.USAGE_NOTIFICATION_RINGTONE)
+                                    .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
+                                    .build()
+                                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                                    coachRingtone?.isLooping = true
+                                }
+                                coachRingtone?.play()
+                            }
+                            result.success(null)
+                        }
+                        "stop" -> { stopCoachRingtone(); result.success(null) }
+                        else -> result.notImplemented()
+                    }
+                } catch (error: Exception) {
+                    stopCoachRingtone()
+                    result.error("ring_failed", error.message, null)
+                }
+            }
+
         MethodChannel(flutterEngine.dartExecutor.binaryMessenger, FOCUS_CHANNEL)
             .setMethodCallHandler { call, result ->
                 try {
@@ -138,6 +189,7 @@ class MainActivity : FlutterActivity() {
     }
 
     companion object {
+        private const val CALL_CHANNEL = "atomic_habit/call"
         private const val FOCUS_CHANNEL = "atomic_habit/focus"
         private const val CALLS_CHANNEL = "atomic_habit/calls"
         private const val DETOX_CHANNEL = "atomic_habit/detox"

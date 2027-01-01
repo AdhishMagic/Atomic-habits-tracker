@@ -205,10 +205,11 @@ void main() {
     expect(find.text('Decline'), findsOneWidget);
 
     callDevices.pendingLockCheck!.complete(true);
-    await tester.pumpAndSettle();
-    await tester.tap(find.text('Answer'));
-    await tester.pumpAndSettle();
+    await tester.pump();
+    await tester.tap(find.widgetWithText(FilledButton, 'Answer'));
+    await tester.pump();
     expect(find.text('Private task title'), findsNothing);
+    expect(find.text('Call connected'), findsOneWidget);
     expect(
       find.text('Unlock your phone to continue this private check-in.'),
       findsOneWidget,
