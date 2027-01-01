@@ -13,9 +13,19 @@ void main() {
   test('native API base URL is an HTTPS origin', () {
     expect(
       CloudflareApi(
-        baseUri: Uri.parse('https://staging.example.workers.dev'),
+        baseUri: Uri.parse(CloudflareApi.stagingOrigin),
       ).baseUri.origin,
-      'https://staging.example.workers.dev',
+      CloudflareApi.stagingOrigin,
+    );
+    expect(
+      CloudflareApi(baseUri: Uri.parse(CloudflareApi.stagingOrigin)).isStaging,
+      isTrue,
+    );
+    expect(
+      CloudflareApi(
+        baseUri: Uri.parse('https://tracker.example.com'),
+      ).isStaging,
+      isFalse,
     );
     expect(
       () => CloudflareApi(baseUri: Uri.parse('http://staging.example.dev')),

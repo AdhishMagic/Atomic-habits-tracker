@@ -8,6 +8,9 @@ import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 class FakeApi implements TrackerApi {
+  final bool isStaging;
+  FakeApi({this.isStaging = false});
+
   bool loggedIn = false;
   final tasks = <Json>[];
   @override
@@ -92,9 +95,15 @@ void main() {
     tester.view.devicePixelRatio = 1;
     addTearDown(tester.view.resetPhysicalSize);
     addTearDown(tester.view.resetDevicePixelRatio);
-    final api = FakeApi();
+    final api = FakeApi(isStaging: true);
     await tester.pumpWidget(AtomicHabit(api: api));
     await tester.pumpAndSettle();
+    expect(find.text('Spidey Tracker Preview'), findsOneWidget);
+    expect(find.text('Staging test account'), findsOneWidget);
+    expect(
+      find.textContaining('does not use your production login or data'),
+      findsOneWidget,
+    );
     await tester.enterText(find.byType(TextField).at(0), 'owner@example.test');
     await tester.enterText(find.byType(TextField).at(1), 'test password');
     await tester.tap(find.text('Sign in'));

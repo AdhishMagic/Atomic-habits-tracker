@@ -78,6 +78,8 @@ class Workspace extends StatefulWidget {
 }
 
 class _WorkspaceState extends State<Workspace> with WidgetsBindingObserver {
+  bool get isStaging => widget.api.isStaging;
+
   bool signedIn = false;
   bool busy = true;
   String? error;
@@ -782,11 +784,14 @@ class _WorkspaceState extends State<Workspace> with WidgetsBindingObserver {
                   ),
                 ),
                 const SizedBox(height: 20),
-                const Text(
-                  'Spidey Tracker',
+                Text(
+                  isStaging ? 'Spidey Tracker Preview' : 'Spidey Tracker',
                   style: TextStyle(fontSize: 30, fontWeight: FontWeight.bold),
                 ),
-                const Text('Private workspace', style: TextStyle(color: ice)),
+                Text(
+                  isStaging ? 'Staging test account' : 'Private workspace',
+                  style: const TextStyle(color: ice),
+                ),
                 const SizedBox(height: 24),
                 TextField(
                   controller: email,
@@ -827,8 +832,10 @@ class _WorkspaceState extends State<Workspace> with WidgetsBindingObserver {
                   child: Text(busy ? 'Please wait…' : 'Sign in'),
                 ),
                 const SizedBox(height: 8),
-                const Text(
-                  'For account setup or recovery, use your existing private website.',
+                Text(
+                  isStaging
+                      ? 'Use a separate staging-only test account. It does not use your production login or data.'
+                      : 'For account setup or recovery, use your existing private website.',
                   style: TextStyle(fontSize: 12, color: ice),
                 ),
               ],

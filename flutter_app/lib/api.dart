@@ -27,6 +27,7 @@ class ApiException implements Exception {
 }
 
 abstract class TrackerApi {
+  bool get isStaging;
   Future<bool> restoreSession();
   Future<void> login(String email, String password);
   Future<void> logout();
@@ -35,10 +36,11 @@ abstract class TrackerApi {
 }
 
 class CloudflareApi implements TrackerApi {
+  static const stagingOrigin =
+      'https://atomic-habit-tracker-staging.balaadhish-cbe.workers.dev';
   static const _configuredApiBaseUrl = String.fromEnvironment(
     'TRACKER_API_BASE_URL',
-    defaultValue:
-        'https://atomic-habit-tracker-staging.balaadhish-cbe.workers.dev',
+    defaultValue: stagingOrigin,
   );
   static const _storageKey = 'atomic_habit_native_session_v1';
   final Uri _baseUri;
@@ -69,6 +71,9 @@ class CloudflareApi implements TrackerApi {
   }
 
   Uri get baseUri => _baseUri;
+
+  @override
+  bool get isStaging => _baseUri.origin == stagingOrigin;
 
   @override
   Future<bool> restoreSession() async {
