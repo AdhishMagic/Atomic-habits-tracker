@@ -1,0 +1,83 @@
+{
+  "dataset": "GoEmotions (Demszky et al., 2020), CC BY 4.0",
+  "source": "https://github.com/google-research/google-research/tree/master/goemotions",
+  "paper": "https://research.google/pubs/goemotions-a-dataset-of-fine-grained-emotions/",
+  "license": "https://creativecommons.org/licenses/by/4.0/",
+  "source_sha256": {
+    "train.tsv": "1c254a142be5c00e80d819b9ae1bbd36d94b2eeb8f4b1271846508d57e57d9c5",
+    "dev.tsv": "575489c079c9de1097062a01738f998590d6b7ead66dd1c9fd1d2ba01fd8bc62",
+    "test.tsv": "0587b2dd8b27b97352adbfc3fb083d46005c8946657fdc2b1ca8b1cc7f1f8be4",
+    "emotions.txt": "45c3ef86782d2a4d7fedcd6d8c111aa0d0e94720689bd164fac94fefb4495a89"
+  },
+  "raw_train_rows": 43410,
+  "mapped_train_rows": 39153,
+  "classes": [
+    "frustrated",
+    "happy",
+    "neutral",
+    "sad",
+    "stressed",
+    "unsure"
+  ],
+  "mapping": {
+    "happy": [
+      "admiration",
+      "amusement",
+      "approval",
+      "caring",
+      "excitement",
+      "gratitude",
+      "joy",
+      "love",
+      "optimism",
+      "pride",
+      "relief"
+    ],
+    "sad": [
+      "disappointment",
+      "embarrassment",
+      "grief",
+      "remorse",
+      "sadness"
+    ],
+    "stressed": [
+      "fear",
+      "nervousness"
+    ],
+    "frustrated": [
+      "anger",
+      "annoyance",
+      "disapproval",
+      "disgust"
+    ],
+    "unsure": [
+      "confusion",
+      "curiosity",
+      "realization",
+      "surprise"
+    ],
+    "neutral": [
+      "neutral"
+    ]
+  },
+  "features": 8000,
+  "scale": 100,
+  "threshold": 0.8,
+  "margin": 0.18,
+  "dev": {
+    "rows": 4892,
+    "accuracy": 0.5983,
+    "macro_f1": 0.5391,
+    "selective_coverage": 0.4587,
+    "selective_accuracy": 0.7567
+  },
+  "test": {
+    "rows": 4921,
+    "accuracy": 0.6005,
+    "macro_f1": 0.5378,
+    "selective_coverage": 0.442,
+    "selective_accuracy": 0.7563
+  },
+  "sklearn_version": "1.8.0",
+  "numpy_version": "2.3.5"
+}

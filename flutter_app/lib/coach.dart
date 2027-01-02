@@ -666,6 +666,7 @@ class _TypedCoachState extends State<TypedCoach> with WidgetsBindingObserver {
   String? _checkStage;
   bool _awaitingCallbackTime = false;
   bool _speaking = false;
+  bool _voiceConfigured = false;
   int _audioEpoch = 0;
   late final EmotionalCoach _emotion;
   bool _disposed = false;
@@ -697,6 +698,9 @@ class _TypedCoachState extends State<TypedCoach> with WidgetsBindingObserver {
             .reversed) {
       _emotion.observe(message.text);
       _emotion.paceRequest(message.text);
+    }
+    if (_messages.isNotEmpty && _messages.last.speaker == 'Coach') {
+      _emotion.rememberReply(_messages.last.text);
     }
     final task = _callTask;
     final greeting = widget.callMode
@@ -851,7 +855,7 @@ class _TypedCoachState extends State<TypedCoach> with WidgetsBindingObserver {
       await _speech.listen(
         listenOptions: stt.SpeechListenOptions(
           localeId: 'en-IN',
-          listenFor: const Duration(seconds: 20),
+          listenFor: const Duration(seconds: 30),
           pauseFor: _emotion.style.listenPause,
         ),
         onResult: (result) {
@@ -900,7 +904,21 @@ class _TypedCoachState extends State<TypedCoach> with WidgetsBindingObserver {
     try {
       if (_speechReady) await _speech.stop();
       if (!active()) return;
-      await _tts.setLanguage('en-IN');
+      if (!_voiceConfigured) {
+        await _tts.setLanguage('en-IN');
+        if (!active()) return;
+        // Choose a good installed voice only. Do not switch to a network-only
+        // voice or require a new speech service.
+        try {
+          final voice = preferLocalVoice(
+            await _tts.getVoices.timeout(const Duration(seconds: 2)),
+          );
+          if (!active()) return;
+          if (voice != null) await _tts.setVoice(voice);
+        } catch (_) {}
+        if (!active()) return;
+        _voiceConfigured = true;
+      }
       // Native Android doubles this value; .49 is a normal conversational rate,
       // unlike the previous .96 which sounded nearly twice as fast.
       if (!active()) return;
@@ -1010,6 +1028,16 @@ class _TypedCoachState extends State<TypedCoach> with WidgetsBindingObserver {
                 : ' Your proposed change is still waiting for confirmation.');
         return;
       }
+      if (_emotion.wantsConversation(input)) {
+        final pending =
+            _pending != null || _checkStage != null || _awaitingCallbackTime;
+        _pending = null;
+        _checkStage = null;
+        _awaitingCallbackTime = false;
+        reply = _emotion.conversationReply(input, feeling)!;
+        if (pending) reply += ' No task changes were made.';
+        return;
+      }
       if (widget.callMode && (wantsCallback(input) || _awaitingCallbackTime)) {
         final delay = parseCallbackDelay(
           wantsCallback(input) ? input : 'call me after $input',
@@ -1088,6 +1116,7 @@ class _TypedCoachState extends State<TypedCoach> with WidgetsBindingObserver {
             r'^(?:resume|restart|continue) (?:the )?check.in$',
             caseSensitive: false,
           ).hasMatch(input)) {
+        _emotion.resumeReview();
         _checkStage = 'status';
         reply = _emotion.checkInGreeting(text(task, 'title'));
         return;
@@ -1201,7 +1230,10 @@ class _TypedCoachState extends State<TypedCoach> with WidgetsBindingObserver {
           : 'Could not complete the request: $e';
     } finally {
       if (mounted) {
-        if (reply.isNotEmpty) _messages.add(CoachMessage('Coach', reply));
+        if (reply.isNotEmpty) {
+          _messages.add(CoachMessage('Coach', reply));
+          _emotion.rememberReply(reply);
+        }
         setState(() {
           _sending = false;
           while (_messages.length > 100) {

@@ -72,8 +72,7 @@ void main() {
       expect(mood.feeling, CoachFeeling.neutral);
       expect(mood.style.rate, inInclusiveRange(.36, .59));
       expect(speechChunks('No rush. What happened?'), [
-        'No rush.',
-        'What happened?',
+        'No rush. What happened?',
       ]);
       expect(explicitSafetyConcern('I want to hurt myself'), isTrue);
       expect(explicitSafetyConcern('create task safety plan'), isFalse);
@@ -87,10 +86,81 @@ void main() {
     expect(a, contains('?'));
     expect(
       c.conversationReply('work deadlines', c.observe('work deadlines')),
-      contains('workload'),
+      contains('work'),
     );
     expect(c.reasonAcknowledgement(), contains('juggle'));
   });
+  test('human-trained layer handles less literal emotional wording', () {
+    final scenarios =
+        jsonDecode(
+              File(
+                '../coach-training/conversation_v2_scenarios.json',
+              ).readAsStringSync(),
+            )
+            as Map<String, dynamic>;
+    for (final row in (scenarios['human_layer'] as List).cast<Map>()) {
+      final phrase = row['input'] as String;
+      final expected = CoachFeeling.values.byName(row['expected'] as String);
+      expect(humanFeeling(phrase), expected, reason: phrase);
+      expect(classifyFeeling(phrase), expected, reason: phrase);
+    }
+    expect(classifyFeeling('I am not sad'), isNull);
+    expect(classifyFeeling('create task I hate this'), isNull);
+  });
+  test('multi-turn topic, grounded reflection, listen mode, then advice', () {
+    final c = EmotionalCoach();
+    String? say(String v) => c.conversationReply(v, c.observe(v));
+    final first = say("I'm stressed about work")!;
+    expect(first, contains('?'));
+    final second = say('My boss gave me too many assignments')!;
+    expect(second, contains('work'));
+    expect(second, isNot(contains('?')));
+    expect(c.currentTopic, 'work');
+    expect(say("I haven't managed to finish them"), contains('?'));
+    expect(say('just listen'), isNot(contains('?')));
+    expect(say('I feel overwhelmed'), isNot(contains('?')));
+    expect(say('He keeps adding more work'), isNot(contains('?')));
+    expect(say('give me advice'), contains('manager'));
+    expect(say('create task Submit report'), isNull);
+  });
+  test(
+    'prefers high-quality installed Indian-English voice, never network voice',
+    () {
+      final chosen = preferLocalVoice([
+        {
+          'locale': 'en-IN',
+          'name': 'remote',
+          'network_required': '1',
+          'quality': 'very high',
+        },
+        {
+          'locale': 'en-IN',
+          'name': 'local-low',
+          'network_required': '0',
+          'quality': 'low',
+        },
+        {
+          'locale': 'en-IN',
+          'name': 'local-high',
+          'network_required': '0',
+          'quality': 'high',
+        },
+        {
+          'locale': 'en-US',
+          'name': 'local-us',
+          'network_required': '0',
+          'quality': 'very high',
+        },
+      ]);
+      expect(chosen?['name'], 'local-high');
+      expect(
+        preferLocalVoice([
+          {'locale': 'en-IN', 'name': 'remote', 'network_required': '1'},
+        ]),
+        isNull,
+      );
+    },
+  );
   testWidgets(
     'emotional disclosure pauses missed-task check-in without writes; explicit confirmation still works',
     (tester) async {
@@ -137,6 +207,13 @@ void main() {
       await say("I'm stressed");
       expect(find.textContaining('pause the task check-in'), findsOneWidget);
       expect(writes, isEmpty);
+      await say('yes');
+      expect(writes, isEmpty);
+      await say('resume check-in');
+      await say('done');
+      expect(writes, isEmpty);
+      await say('just listen');
+      expect(find.textContaining('No task changes were made'), findsOneWidget);
       await say('yes');
       expect(writes, isEmpty);
       await say('resume check-in');

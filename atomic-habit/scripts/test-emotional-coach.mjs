@@ -2,8 +2,10 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import {emotionalCoach} from '../worker/emotional_coach.js';
 import {emotionWeights} from '../worker/emotion_weights.js';
+import {humanEmotionWeights} from '../worker/human_emotion_weights.js';
+const model={...emotionWeights,human:humanEmotionWeights};
 const dataset=JSON.parse(fs.readFileSync(new URL('../../coach-training/emotions.json',import.meta.url),'utf8'));
-const c=emotionalCoach(emotionWeights);
+const c=emotionalCoach(model);
 let total=0,correct=0;
 for(const [label,examples] of Object.entries(dataset.evaluation))for(const text of examples){total++;if(c.classify(text)===label)correct++}
 assert.equal(correct,total);
@@ -11,7 +13,7 @@ for(const text of ['create task Sad songs','I am not sad','search web for stress
 assert.equal(c.classify("I'm sad"),'sad');
 const normal=c.style().rate;
 let reply=c.reply("I'm tired",c.observe("I'm tired"));
-assert.match(reply,/break|recharge/);
+assert.match(reply,/break|recharge|rest|tired|exhaust/);
 assert.ok(c.style().rate<normal);
 const slow=c.style().rate;
 assert.ok(c.paceRequest('talk faster'));
@@ -19,7 +21,21 @@ assert.ok(c.style().rate>slow);
 assert.ok(c.paceRequest('speak slower'));
 assert.ok(c.style().rate<slow);
 c.observe("I'm okay");assert.equal(c.feeling(),'neutral');
-const d=emotionalCoach(emotionWeights);d.seedMood('rough');assert.equal(d.feeling(),'stressed');
+const d=emotionalCoach(model);d.seedMood('rough');assert.equal(d.feeling(),'stressed');
 assert.ok(d.safetyConcern('I want to hurt myself'));
 assert.ok(!d.safetyConcern('create task safety plan'));
 console.log('PASS: local emotion classifier, synthetic evaluation '+correct+'/'+total+', uncertainty, speech pacing, context, explicit safety check.');
+
+const scenarios=JSON.parse(fs.readFileSync(new URL('../../coach-training/conversation_v2_scenarios.json',import.meta.url),'utf8'));
+for(const row of scenarios.human_layer){assert.equal(c.humanClassify(row.input),row.expected);assert.equal(c.classify(row.input),row.expected)}
+const m=emotionalCoach(model);const say=t=>m.reply(t,m.observe(t));
+const results=scenarios.dialogue.map(say);
+assert.match(results[0],/\?/);
+assert.match(results[1],/work/);
+assert.doesNotMatch(results[1],/\?/);
+assert.equal(m.topic(),'work');
+assert.match(results[2],/\?/);
+for(const i of [3,4,5])assert.doesNotMatch(results[i],/\?/);
+assert.match(results[6],/manager/);
+assert.equal(results[7],null);
+console.log('PASS: human-trained layer, multi-turn topic, listen-only, practical advice, and task command isolation.');

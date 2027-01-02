@@ -1,0 +1,17 @@
+{
+  "human_layer": [
+    {"input":"I hate it when someone treats me like that","expected":"frustrated"},
+    {"input":"I am afraid I will mess everything up","expected":"stressed"},
+    {"input":"I really appreciate what you did for me","expected":"happy"}
+  ],
+  "dialogue": [
+    "I'm stressed about work",
+    "My boss gave me too many assignments",
+    "I haven't managed to finish them",
+    "just listen",
+    "I feel overwhelmed",
+    "He keeps adding more work",
+    "give me advice",
+    "create task Submit report"
+  ]
+}
