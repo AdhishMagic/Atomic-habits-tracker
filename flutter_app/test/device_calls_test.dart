@@ -41,6 +41,15 @@ class _FakeDeviceServices extends DeviceServices {
   final bool fullScreenAllowed;
   Completer<bool>? pendingLockCheck;
   int permissionRequests = 0;
+  @override
+  Future<bool> enableCallReminders(bool enabled) async {
+    callRemindersEnabled = enabled;
+    return true;
+  }
+
+  @override
+  Future<List<String>> readyCalls(List<Json> tasks, {DateTime? clock}) async =>
+      [];
 
   @override
   bool get supportsFullScreenCalls => true;
@@ -77,6 +86,8 @@ class _FakeDeviceServices extends DeviceServices {
 }
 
 class _FakeApi implements TrackerApi {
+  String coachName = 'Atomic Habit';
+  String tone = 'friendly';
   @override
   bool get isStaging => false;
 
@@ -90,19 +101,30 @@ class _FakeApi implements TrackerApi {
   Future<void> logout() async {}
 
   @override
-  Future<Json> request(String method, String path, [Json? body]) async => {
-    'tasks': [
-      {
-        'id': 'private-task',
-        'title': 'Private task title',
-        'status': 'pending',
-      },
-    ],
-    'projects': [],
-    'subtasks': [],
-    'checkins': [],
-    'coachProfile': {'coach_name': 'Spidey'},
-  };
+  Future<Json> request(String method, String path, [Json? body]) async {
+    if (method == 'POST' && path == '/coach/name') {
+      coachName = body!['coach_name'] as String;
+      return {'ok': true};
+    }
+    if (method == 'POST' && path == '/coach/preferences') {
+      tone = body!['tone'] as String;
+      return {'ok': true};
+    }
+    return {
+      'tasks': [
+        {
+          'id': 'private-task',
+          'title': 'Private task title',
+          'status': 'pending',
+        },
+      ],
+      'projects': [],
+      'subtasks': [],
+      'checkins': [],
+      'coachProfile': {'coach_name': coachName},
+      'coachPreferences': {'tone': tone},
+    };
+  }
 
   @override
   Future<BinaryResponse> download(
@@ -160,6 +182,107 @@ void main() {
       findsOneWidget,
     );
   });
+
+  test('legacy coach label becomes Spidey; custom names survive', () {
+    expect(TrackerState({}).coachName, 'Spidey');
+    expect(
+      TrackerState({
+        'coachProfile': {'coach_name': 'Atomic Habit'},
+      }).coachName,
+      'Spidey',
+    );
+    expect(
+      TrackerState({
+        'coachProfile': {'coach_name': 'Peter'},
+      }).coachName,
+      'Peter',
+    );
+  });
+
+  testWidgets('mobile coach settings rename and reminders route lifecycle', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(393, 852);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    final devices = _FakeDeviceServices(
+      locked: false,
+      fullScreenAllowed: false,
+    );
+    final api = _FakeApi();
+    await tester.pumpWidget(AtomicHabit(api: api, devices: devices));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byIcon(Icons.auto_awesome));
+    await tester.pumpAndSettle();
+    expect(find.text('Spidey'), findsOneWidget);
+    await tester.tap(find.byTooltip('Coach settings'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byTooltip('Rename coach'));
+    await tester.pumpAndSettle();
+    await tester.enterText(find.widgetWithText(TextField, 'Name'), 'Peter');
+    await tester.tap(find.text('Save'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Confirm'));
+    await tester.pumpAndSettle();
+    expect(api.coachName, 'Peter');
+    expect(find.text('Peter'), findsWidgets);
+    expect(tester.takeException(), isNull);
+    await tester.tap(find.text('Reminders and calls'));
+    await tester.pumpAndSettle();
+    expect(find.text('Accountability reminders'), findsOneWidget);
+    await tester.tap(find.widgetWithText(SwitchListTile, 'Full-screen calls'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Open Android Special App Access'));
+    await tester.pumpAndSettle();
+    expect(tester.takeException(), isNull);
+    await tester.tap(find.text('Test incoming call screen'));
+    // Pop animation, route disposal, call push and lock-status reply each
+    // require a frame; do not pumpAndSettle an intentionally animated ring.
+    for (
+      var i = 0;
+      i < 12 && find.byTooltip('Decline').evaluate().isEmpty;
+      i++
+    ) {
+      await tester.pump(const Duration(milliseconds: 250));
+    }
+    expect(find.byType(AccountabilityCallScreen), findsOneWidget);
+    expect(find.byTooltip('Decline'), findsOneWidget);
+    await tester.tap(find.byTooltip('Decline'));
+    await tester.pumpAndSettle();
+    expect(find.text('Peter'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+
+  testWidgets(
+    'permission lifecycle obscures workspace without losing chat draft',
+    (tester) async {
+      final devices = _FakeDeviceServices(
+        locked: false,
+        fullScreenAllowed: false,
+      );
+      await tester.pumpWidget(AtomicHabit(api: _FakeApi(), devices: devices));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byIcon(Icons.auto_awesome));
+      await tester.pumpAndSettle();
+      await tester.enterText(find.byType(TextField), 'Draft remains');
+      devices.locked = true;
+      tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
+      await tester.pump();
+      expect(
+        find.text('Your tasks stay private while your phone is locked.'),
+        findsOneWidget,
+      );
+      expect(find.text('Draft remains'), findsNothing);
+      devices.locked = false;
+      tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+      await tester.pumpAndSettle();
+      expect(find.text('Draft remains'), findsOneWidget);
+      expect(tester.takeException(), isNull);
+      await tester.pumpWidget(const SizedBox.shrink());
+    },
+  );
 
   testWidgets('locked workspace and call screen hide task details', (
     tester,

@@ -23,6 +23,13 @@ class TrackerState {
   static Json _map(Object? x) => x is Map ? Map<String, dynamic>.from(x) : {};
   static List<Json> _rows(Object? x) =>
       x is List ? x.whereType<Map>().map((e) => _map(e)).toList() : [];
+  // Treat the old product-name default as the new default, while preserving
+  // all other user-chosen coach names.
+  String get coachName {
+    final name = text(coachProfile, 'coach_name').trim();
+    return name.isEmpty || name == 'Atomic Habit' ? 'Spidey' : name;
+  }
+
   List<Json> get active => tasks.where((t) => t['deleted_at'] == null).toList();
   List<Json> get recovery =>
       tasks.where((t) => t['deleted_at'] != null).toList();

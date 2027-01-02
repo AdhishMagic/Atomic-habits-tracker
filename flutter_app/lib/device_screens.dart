@@ -65,6 +65,7 @@ class _ReminderSettingsScreenState extends State<ReminderSettingsScreen>
     });
     try {
       final saved = await widget.devices.enableCallReminders(enabled);
+      if (!mounted) return;
       if (!saved) {
         setState(
           () => _error =
@@ -266,9 +267,9 @@ class _AccountabilityCallScreenState extends State<AccountabilityCallScreen>
   int _elapsed = 0;
   String? _error;
   late final AnimationController _ring;
+  ModalRoute<dynamic>? _callRoute;
   String get _taskId => widget.callKey.split('@').first;
-  String get _coachName =>
-      text(widget.data.coachProfile, 'coach_name', 'Spidey');
+  String get _coachName => widget.data.coachName;
   bool get _realTask => !widget.outgoing && !isStandaloneCall(widget.callKey);
 
   @override
@@ -289,6 +290,12 @@ class _AccountabilityCallScreenState extends State<AccountabilityCallScreen>
       _ringTimeout = Timer(const Duration(seconds: 45), _close);
     }
     unawaited(_refreshDeviceLockState());
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    _callRoute = ModalRoute.of(context);
   }
 
   static const _ringChannel = MethodChannel('atomic_habit/call');
@@ -385,7 +392,7 @@ class _AccountabilityCallScreenState extends State<AccountabilityCallScreen>
       final at = await widget.devices.snoozeCall(
         widget.callKey,
         duration,
-        coachName: text(widget.data.coachProfile, 'coach_name', 'Spidey'),
+        coachName: widget.data.coachName,
       );
       _deferred = true;
       return at;
@@ -395,7 +402,7 @@ class _AccountabilityCallScreenState extends State<AccountabilityCallScreen>
   }
 
   Future<void> _close() async {
-    if (_closed || !mounted) return;
+    if (_closed || !mounted || _callRoute?.isCurrent != true) return;
     _closed = true;
     _ringTimeout?.cancel();
     _clock?.cancel();
@@ -409,7 +416,9 @@ class _AccountabilityCallScreenState extends State<AccountabilityCallScreen>
     }
     setState(() => _allowPop = true);
     await WidgetsBinding.instance.endOfFrame;
-    if (mounted) Navigator.of(context).pop();
+    if (mounted && _callRoute?.isCurrent == true) {
+      Navigator.of(context).pop();
+    }
   }
 
   @override

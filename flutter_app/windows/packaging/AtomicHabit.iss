@@ -1,5 +1,5 @@
 #define AppName "Spidey Tracker Preview"
-#define AppVersion "1.7.0-dev.1"
+#define AppVersion "1.7.0-dev.2"
 #define AppExeName "atomic_habit.exe"
 
 [Setup]

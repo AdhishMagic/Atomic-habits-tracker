@@ -36,6 +36,7 @@ class DeviceServices {
   bool callRemindersEnabled = false;
   bool fullScreenCallsEnabled = false;
   bool? _deviceLocked;
+  int _lockRevision = 0;
   void Function(String callKey, String? action)? _onIncomingCall;
   ({String key, String? action})? _pendingCall;
   bool get supportsFullScreenCalls => !kIsWeb && Platform.isAndroid;
@@ -148,14 +149,18 @@ class DeviceServices {
       _deviceLocked = false;
       return false;
     }
+    final revision = _lockRevision;
     _deviceLocked = null;
     final locked = await AndroidDeviceFeatures().isDeviceLocked();
-    _deviceLocked = locked;
-    return locked;
+    if (revision == _lockRevision) _deviceLocked = locked;
+    return deviceLocked;
   }
 
   void obscureDeviceLockState() {
-    if (supportsFullScreenCalls) _deviceLocked = null;
+    if (supportsFullScreenCalls) {
+      _lockRevision++;
+      _deviceLocked = null;
+    }
   }
 
   Future<void> scheduleFocusCompletion(DateTime end) async {

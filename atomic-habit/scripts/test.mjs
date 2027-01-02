@@ -232,6 +232,8 @@ assert.match(parse('hello').text,/Bala/);
 const fp=await send('/api/coach/profile','POST',{name:'Bala',notes:'Prefer evenings',confirmed:false});assert.equal(fp[0],400);
 assert.equal((await send('/api/coach/profile','POST',{name:'Bala',notes:'Prefer evenings',confirmed:true}))[0],200);
 assert.equal((await state()).coachProfile.name,'Bala');assert.equal((await state('owner-b')).coachProfile.name,'');
+assert.equal((await state()).coachProfile.coach_name,'Spidey');assert.equal((await state('owner-b')).coachProfile.coach_name,'Spidey');
+assert.equal(sqlite.prepare("SELECT coach_name FROM coach_profile WHERE owner='owner-a'").get().coach_name,'Atomic Habit');
 const [dpStatus,dpBody]=await send('/api/projects','POST',{name:'Deletion safety demo'});assert.equal(dpStatus,201);const dp=JSON.parse(dpBody).id;
 const dtids=[];for(const title of ['Keep existing task A','Keep existing task B']){const [r,b]=await send('/api/tasks','POST',{title,project_id:dp});assert.equal(r,201);dtids.push(JSON.parse(b).id)}
 const dpRow=(await state()).projects.find(p=>p.id===dp);

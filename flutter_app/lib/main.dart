@@ -92,6 +92,8 @@ class _WorkspaceState extends State<Workspace> with WidgetsBindingObserver {
   String? deviceError;
   final coachHistory = <CoachMessage>[];
   bool _callOpen = false;
+  bool _reminderSettingsOpen = false;
+  ModalRoute<dynamic>? _workspaceRoute;
   String? _queuedCallKey;
   String? _queuedCallAction;
   final pages = const [
@@ -123,6 +125,14 @@ class _WorkspaceState extends State<Workspace> with WidgetsBindingObserver {
     syncTimer = Timer.periodic(const Duration(minutes: 1), (_) {
       if (signedIn && !busy) refresh();
     });
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    // Capture the route during a normal build dependency pass. Async
+    // notification/lifecycle callbacks must not register inherited dependencies.
+    _workspaceRoute = ModalRoute.of(context);
   }
 
   @override
@@ -318,7 +328,7 @@ class _WorkspaceState extends State<Workspace> with WidgetsBindingObserver {
     try {
       await devices.syncCallReminders(
         current.tasks,
-        coachName: text(current.coachProfile, 'coach_name', 'Atomic Habit'),
+        coachName: current.coachName,
       );
       if (mounted) {
         setState(() => deviceError = devices.initializationError);
@@ -333,9 +343,10 @@ class _WorkspaceState extends State<Workspace> with WidgetsBindingObserver {
     if (!mounted ||
         !signedIn ||
         _callOpen ||
+        _reminderSettingsOpen ||
         state == null ||
         WidgetsBinding.instance.lifecycleState != AppLifecycleState.resumed ||
-        ModalRoute.of(context)?.isCurrent != true) {
+        _workspaceRoute?.isCurrent != true) {
       return;
     }
     final devices = widget.devices;
@@ -354,7 +365,9 @@ class _WorkspaceState extends State<Workspace> with WidgetsBindingObserver {
     if (!mounted ||
         !signedIn ||
         _callOpen ||
-        ModalRoute.of(context)?.isCurrent != true) {
+        _reminderSettingsOpen ||
+        WidgetsBinding.instance.lifecycleState != AppLifecycleState.resumed ||
+        _workspaceRoute?.isCurrent != true) {
       return;
     }
     _queuedCallKey = null;
@@ -367,7 +380,7 @@ class _WorkspaceState extends State<Workspace> with WidgetsBindingObserver {
         await devices.snoozeCall(
           key,
           Duration(hours: hours),
-          coachName: text(state!.coachProfile, 'coach_name', 'Spidey'),
+          coachName: state!.coachName,
         );
         if (mounted) {
           ScaffoldMessenger.of(context).showSnackBar(
@@ -431,25 +444,35 @@ class _WorkspaceState extends State<Workspace> with WidgetsBindingObserver {
 
   Future<void> _openReminderSettings() async {
     final devices = widget.devices;
-    if (devices == null || state == null) return;
-    await Navigator.of(context).push<void>(
-      MaterialPageRoute(
-        builder: (_) => ReminderSettingsScreen(
+    if (!mounted ||
+        devices == null ||
+        state == null ||
+        _reminderSettingsOpen ||
+        _callOpen ||
+        _workspaceRoute?.isCurrent != true) {
+      return;
+    }
+    final navigator = Navigator.of(context);
+    _reminderSettingsOpen = true;
+    try {
+      final route = MaterialPageRoute<bool>(
+        builder: (settingsContext) => ReminderSettingsScreen(
           devices: devices,
           sync: _syncDeviceReminders,
-          testCall: () {
-            Navigator.of(context).pop();
-            WidgetsBinding.instance.addPostFrameCallback((_) {
-              if (mounted) {
-                unawaited(
-                  _openCall('test@${DateTime.now().toIso8601String()}'),
-                );
-              }
-            });
-          },
+          testCall: () => Navigator.of(settingsContext).pop(true),
         ),
-      ),
-    );
+      );
+      final test = await navigator.push(route);
+      // Wait until the outgoing route and its inherited widgets are disposed.
+      await route.completed;
+      if (!mounted) return;
+      if (test == true) {
+        await _openCall('test@${DateTime.now().toIso8601String()}');
+      }
+    } finally {
+      _reminderSettingsOpen = false;
+      if (mounted) unawaited(_tryIncomingCall());
+    }
   }
 
   Future<void> _openSpreadsheetTools() async {
@@ -642,29 +665,15 @@ class _WorkspaceState extends State<Workspace> with WidgetsBindingObserver {
     String label, [
     String initial = '',
   ]) async {
-    final c = TextEditingController(text: initial);
-    final result = await showDialog<String>(
+    if (!mounted) return null;
+    final navigator = Navigator.of(context, rootNavigator: true);
+    final route = DialogRoute<String>(
       context: context,
-      builder: (ctx) => AlertDialog(
-        title: Text(heading),
-        content: TextField(
-          controller: c,
-          decoration: InputDecoration(labelText: label),
-          autofocus: true,
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(ctx),
-            child: const Text('Cancel'),
-          ),
-          FilledButton(
-            onPressed: () => Navigator.pop(ctx, c.text),
-            child: const Text('Save'),
-          ),
-        ],
-      ),
+      builder: (_) =>
+          _TextPromptDialog(heading: heading, label: label, initial: initial),
     );
-    c.dispose();
+    final result = await navigator.push(route);
+    await route.completed;
     return result;
   }
 
@@ -890,7 +899,7 @@ class _WorkspaceState extends State<Workspace> with WidgetsBindingObserver {
           askText: askText,
           confirm: confirm,
           history: coachHistory,
-          active: !_callOpen,
+          active: !_callOpen && !(widget.devices?.deviceLocked ?? false),
           onCall: () => _openCall(
             'manual@${DateTime.now().toIso8601String()}',
             outgoing: true,
@@ -1006,42 +1015,62 @@ class _WorkspaceState extends State<Workspace> with WidgetsBindingObserver {
 
   @override
   Widget build(BuildContext context) {
-    if (widget.devices?.deviceLocked ?? false) {
-      return Scaffold(
-        body: SafeArea(
-          child: Center(
-            child: Padding(
-              padding: const EdgeInsets.all(24),
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  const Icon(Icons.lock_outline, size: 48, color: ice),
-                  const SizedBox(height: 16),
-                  const Text(
-                    'Your tasks stay private while your phone is locked.',
-                    textAlign: TextAlign.center,
-                    style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold),
+    final locked = widget.devices?.deviceLocked ?? false;
+    // Keep the workspace mounted while Android permission dialogs or keyguard
+    // obscure it. Destroying a live chat/focus tree underneath an open modal
+    // can invalidate inherited-widget dependencies and lose the current draft.
+    return Stack(
+      fit: StackFit.expand,
+      children: [
+        Visibility(
+          visible: !locked,
+          maintainState: true,
+          child: _buildWorkspace(context),
+        ),
+        if (locked)
+          Scaffold(
+            backgroundColor: midnight,
+            body: SafeArea(
+              child: Center(
+                child: Padding(
+                  padding: const EdgeInsets.all(24),
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      const Icon(Icons.lock_outline, size: 48, color: ice),
+                      const SizedBox(height: 16),
+                      const Text(
+                        'Your tasks stay private while your phone is locked.',
+                        textAlign: TextAlign.center,
+                        style: TextStyle(
+                          fontSize: 18,
+                          fontWeight: FontWeight.bold,
+                        ),
+                      ),
+                      if (deviceError != null) ...[
+                        const SizedBox(height: 8),
+                        Text(
+                          deviceError!,
+                          textAlign: TextAlign.center,
+                          style: const TextStyle(color: Colors.redAccent),
+                        ),
+                      ],
+                      const SizedBox(height: 12),
+                      OutlinedButton(
+                        onPressed: () => unawaited(_handleResume()),
+                        child: const Text('Check lock status'),
+                      ),
+                    ],
                   ),
-                  if (deviceError != null) ...[
-                    const SizedBox(height: 8),
-                    Text(
-                      deviceError!,
-                      textAlign: TextAlign.center,
-                      style: const TextStyle(color: Colors.redAccent),
-                    ),
-                  ],
-                  const SizedBox(height: 12),
-                  OutlinedButton(
-                    onPressed: () => unawaited(_handleResume()),
-                    child: const Text('Check lock status'),
-                  ),
-                ],
+                ),
               ),
             ),
           ),
-        ),
-      );
-    }
+      ],
+    );
+  }
+
+  Widget _buildWorkspace(BuildContext context) {
     if (!signedIn) return Scaffold(body: loginView());
     return LayoutBuilder(
       builder: (context, box) {
@@ -1218,6 +1247,53 @@ class _WorkspaceState extends State<Workspace> with WidgetsBindingObserver {
       },
     );
   }
+}
+
+// The dialog owns its controller until its exit animation is finished.
+class _TextPromptDialog extends StatefulWidget {
+  final String heading, label, initial;
+  const _TextPromptDialog({
+    required this.heading,
+    required this.label,
+    required this.initial,
+  });
+  @override
+  State<_TextPromptDialog> createState() => _TextPromptDialogState();
+}
+
+class _TextPromptDialogState extends State<_TextPromptDialog> {
+  late final TextEditingController controller;
+  @override
+  void initState() {
+    super.initState();
+    controller = TextEditingController(text: widget.initial);
+  }
+
+  @override
+  void dispose() {
+    controller.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) => AlertDialog(
+    title: Text(widget.heading),
+    content: TextField(
+      controller: controller,
+      decoration: InputDecoration(labelText: widget.label),
+      autofocus: true,
+    ),
+    actions: [
+      TextButton(
+        onPressed: () => Navigator.pop(context),
+        child: const Text('Cancel'),
+      ),
+      FilledButton(
+        onPressed: () => Navigator.pop(context, controller.text),
+        child: const Text('Save'),
+      ),
+    ],
+  );
 }
 
 class TaskEditor extends StatefulWidget {
@@ -1519,9 +1595,13 @@ class CoachPreferencesPanel extends StatefulWidget {
 class _CheckInState extends State<CoachPreferencesPanel> {
   final reflection = TextEditingController();
   String mood = 'okay';
+  late String name, tone;
+  bool saving = false;
   @override
   void initState() {
     super.initState();
+    name = widget.data.coachName;
+    tone = text(widget.data.coachPreferences, 'tone', 'friendly');
     for (final c in widget.data.checkins) {
       if (c['day'] == istDay(DateTime.now())) {
         mood = text(c, 'mood', 'okay');
@@ -1539,8 +1619,7 @@ class _CheckInState extends State<CoachPreferencesPanel> {
 
   @override
   Widget build(BuildContext context) {
-    final name = text(widget.data.coachProfile, 'coach_name', 'Atomic Habit'),
-        tone = text(widget.data.coachPreferences, 'tone', 'friendly');
+    final busy = widget.busy || saving;
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
@@ -1551,7 +1630,7 @@ class _CheckInState extends State<CoachPreferencesPanel> {
             subtitle: Text('Daily check-in · $tone'),
             trailing: IconButton(
               tooltip: 'Rename coach',
-              onPressed: widget.busy
+              onPressed: busy
                   ? null
                   : () async {
                       final result = await widget.askText(
@@ -1559,12 +1638,32 @@ class _CheckInState extends State<CoachPreferencesPanel> {
                         'Name',
                         name,
                       );
-                      if (result != null &&
-                          await widget.confirm('Rename coach?', result)) {
-                        await widget.update('POST', '/coach/name', {
-                          'coach_name': result,
-                          'confirmed': true,
-                        });
+                      if (!mounted || result == null || result.trim().isEmpty) {
+                        return;
+                      }
+                      if (!await widget.confirm(
+                            'Rename coach?',
+                            result.trim(),
+                          ) ||
+                          !mounted) {
+                        return;
+                      }
+                      setState(() => saving = true);
+                      try {
+                        final saved = await widget.update(
+                          'POST',
+                          '/coach/name',
+                          {'coach_name': result.trim(), 'confirmed': true},
+                        );
+                        if (mounted && saved) {
+                          setState(
+                            () => name = result.trim() == 'Atomic Habit'
+                                ? 'Spidey'
+                                : result.trim(),
+                          );
+                        }
+                      } finally {
+                        if (mounted) setState(() => saving = false);
                       }
                     },
               icon: const Icon(Icons.edit),
@@ -1595,18 +1694,25 @@ class _CheckInState extends State<CoachPreferencesPanel> {
           decoration: const InputDecoration(labelText: 'Reflection'),
         ),
         FilledButton(
-          onPressed: widget.busy
+          onPressed: busy
               ? null
               : () async {
                   if (await widget.confirm(
                     'Save check-in?',
                     'Your mood and reflection will be saved.',
                   )) {
-                    await widget.update('POST', '/checkin', {
-                      'day': istDay(DateTime.now()),
-                      'mood': mood,
-                      'reflection': reflection.text,
-                    });
+                    if (!mounted) return;
+                    final value = reflection.text;
+                    setState(() => saving = true);
+                    try {
+                      await widget.update('POST', '/checkin', {
+                        'day': istDay(DateTime.now()),
+                        'mood': mood,
+                        'reflection': value,
+                      });
+                    } finally {
+                      if (mounted) setState(() => saving = false);
+                    }
                   }
                 },
           child: const Text('Save check-in'),
@@ -1626,18 +1732,25 @@ class _CheckInState extends State<CoachPreferencesPanel> {
                 'sarcastic',
                 'strict',
               ].map((x) => DropdownMenuItem(value: x, child: Text(x))).toList(),
-              onChanged: widget.busy
+              onChanged: busy
                   ? null
                   : (value) async {
                       if (value != null) {
-                        await widget.update('POST', '/coach/preferences', {
-                          'tone': value,
-                          'inspiration': text(
-                            widget.data.coachPreferences,
-                            'inspiration',
-                            'general',
-                          ),
-                        });
+                        setState(() => saving = true);
+                        try {
+                          final saved = await widget
+                              .update('POST', '/coach/preferences', {
+                                'tone': value,
+                                'inspiration': text(
+                                  widget.data.coachPreferences,
+                                  'inspiration',
+                                  'general',
+                                ),
+                              });
+                          if (mounted && saved) setState(() => tone = value);
+                        } finally {
+                          if (mounted) setState(() => saving = false);
+                        }
                       }
                     },
             ),
@@ -1682,10 +1795,18 @@ class CheckIn extends StatelessWidget {
     onCall: onCall,
     active: active,
     onSettings: () async {
-      await showModalBottomSheet<void>(
-        context: context,
+      final navigator = Navigator.of(context);
+      final route = ModalBottomSheetRoute<bool>(
+        capturedThemes: InheritedTheme.capture(
+          from: context,
+          to: navigator.context,
+        ),
         isScrollControlled: true,
         backgroundColor: panel,
+        modalBarrierColor: Colors.black54,
+        barrierLabel: MaterialLocalizations.of(
+          context,
+        ).modalBarrierDismissLabel,
         builder: (sheet) => SafeArea(
           child: FractionallySizedBox(
             heightFactor: .85,
@@ -1719,10 +1840,7 @@ class CheckIn extends StatelessWidget {
                   leading: const Icon(Icons.notifications_active_outlined),
                   title: const Text('Reminders and calls'),
                   trailing: const Icon(Icons.chevron_right),
-                  onTap: () {
-                    Navigator.pop(sheet);
-                    onReminders();
-                  },
+                  onTap: () => Navigator.pop(sheet, true),
                 ),
                 CoachPreferencesPanel(
                   data: data,
@@ -1737,6 +1855,9 @@ class CheckIn extends StatelessWidget {
           ),
         ),
       );
+      final openReminders = await navigator.push(route);
+      await route.completed;
+      if (openReminders == true) await onReminders();
     },
   );
 }

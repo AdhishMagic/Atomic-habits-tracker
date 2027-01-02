@@ -1187,7 +1187,7 @@ class _TypedCoachState extends State<TypedCoach> with WidgetsBindingObserver {
 
   @override
   Widget build(BuildContext context) {
-    final name = text(_data.coachProfile, 'coach_name', 'Spidey');
+    final name = _data.coachName;
     final disabled = _sending || widget.busy;
     return Center(
       child: ConstrainedBox(
