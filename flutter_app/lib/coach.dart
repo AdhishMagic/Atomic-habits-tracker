@@ -1,15 +1,19 @@
 import 'dart:async';
+import 'dart:io' show Platform;
 
 // ignore: deprecated_member_use
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_tts/flutter_tts.dart';
 import 'package:speech_to_text/speech_to_text.dart' as stt;
 import 'package:speech_to_text/speech_recognition_error.dart';
 
 import 'api.dart';
 import 'callback_logic.dart';
+import 'call_speech.dart';
 import 'chat_intents.dart';
 import 'emotional_coach.dart';
+import 'expanded_intents.dart';
 import 'models.dart';
 import 'visuals.dart';
 
@@ -496,9 +500,52 @@ CoachProposal? proposeCoach(String phrase, TrackerState data) {
   return null;
 }
 
+String dayPlan(TrackerState data, {DateTime? now}) {
+  final today = istDay(now ?? DateTime.now());
+  final open = data.active.where((t) => t['status'] != 'done').toList();
+  if (open.isEmpty) {
+    return 'Your task list is clear. What’s one thing you want to finish today? I can help you add it after you confirm.';
+  }
+  bool dueToday(Json t) {
+    final due = text(t, 'due_at'), start = text(t, 'starts_at');
+    return (due.length >= 10 && due.substring(0, 10).compareTo(today) <= 0) ||
+        start.startsWith(today);
+  }
+
+  final todayTasks = open.where(dueToday).toList();
+  final rows = todayTasks.isNotEmpty ? todayTasks : open;
+  rows.sort((a, b) {
+    final high =
+        (b['priority'] == 'high' ? 1 : 0) - (a['priority'] == 'high' ? 1 : 0);
+    if (high != 0) return high;
+    final da = text(a, 'due_at'), db = text(b, 'due_at');
+    return (da.isEmpty ? '9999' : da).compareTo(db.isEmpty ? '9999' : db);
+  });
+  final lines = <String>[
+    todayTasks.isNotEmpty
+        ? 'Here’s a realistic plan for today:'
+        : 'Nothing is due today. Here are your next open tasks:',
+  ];
+  var i = 1;
+  for (final task in rows.take(3)) {
+    final due = text(task, 'due_at');
+    final label = due.startsWith(today) && due.length >= 16
+        ? ' · due ${due.substring(11, 16)} IST'
+        : due.isEmpty
+        ? ''
+        : ' · due ${due.replaceFirst('T', ' ')}';
+    lines.add('${i++}. ${text(task, 'title')}$label');
+  }
+  lines.add(
+    'Start with the first one. Want help breaking it into a smaller step?',
+  );
+  return lines.join('\n');
+}
+
 String coachReply(String phrase, TrackerState data, {DateTime? now}) {
   final input = _clean(phrase);
   final lower = input.toLowerCase();
+  if (expandedIntent(input) == 'plan_day') return dayPlan(data, now: now);
   if (input.isEmpty) return 'I’m listening. What would you like help with?';
   if (RegExp(r'^(?:do not|don.t|never|cancel|stop)\b').hasMatch(lower)) {
     return 'Of course. Nothing was changed. What shall we do instead?';
@@ -631,6 +678,8 @@ class TypedCoach extends StatefulWidget {
   final Future<DateTime> Function(Duration)? onSnooze;
   final String? taskId;
   final bool callMode, active;
+  final bool?
+  nativeCallSpeech; // test override; Android calls use it by default
   final Future<bool> Function(String, String, [Json?]) update;
   final Future<bool> Function(String, String) confirm;
   final Future<Json> Function(String, String, [Json?]) request;
@@ -650,6 +699,7 @@ class TypedCoach extends StatefulWidget {
     this.taskId,
     this.callMode = false,
     this.active = true,
+    this.nativeCallSpeech,
   });
 
   @override
@@ -659,11 +709,13 @@ class TypedCoach extends StatefulWidget {
 class _TypedCoachState extends State<TypedCoach> with WidgetsBindingObserver {
   final _controller = TextEditingController();
   final _speech = stt.SpeechToText();
+  final _callSpeech = CallSpeech();
   final _tts = FlutterTts();
   late final List<CoachMessage> _messages;
   CoachProposal? _pending;
   String? _checkStage;
   bool _awaitingCallbackTime = false;
+  bool _offeredPlan = false;
   bool _speaking = false;
   bool _voiceConfigured = false;
   int _audioEpoch = 0;
@@ -677,6 +729,14 @@ class _TypedCoachState extends State<TypedCoach> with WidgetsBindingObserver {
   bool _foreground = true, _greetingPending = false, _oneShot = false;
   bool _systemSpeechLocale = false;
   int _silentRetries = 0;
+  int _nativeFailures = 0, _pluginFailures = 0;
+  bool _nativeFailed = false,
+      _nativePermissionReady = false,
+      _usingNativeTurn = false;
+  bool get _preferNative =>
+      widget.callMode &&
+      (widget.nativeCallSpeech ?? Platform.isAndroid) &&
+      !_nativeFailed;
   Timer? _voiceTimer;
   static _TypedCoachState? _audioOwner;
   late String _greeting;
@@ -786,9 +846,13 @@ class _TypedCoachState extends State<TypedCoach> with WidgetsBindingObserver {
     _listening = false;
     _startingMic = false;
     if (_audioOwner != this) return;
-    try {
-      await _speech.cancel();
-    } catch (_) {}
+    await _callSpeech.stop();
+    _usingNativeTurn = false;
+    if (_speech.isListening) {
+      try {
+        await _speech.cancel();
+      } catch (_) {}
+    }
     if (_audioOwner == this) {
       try {
         await _tts.stop();
@@ -858,6 +922,9 @@ class _TypedCoachState extends State<TypedCoach> with WidgetsBindingObserver {
       _voiceConversation = widget.callMode;
       _oneShot = !widget.callMode;
       _silentRetries = 0;
+      _nativeFailures = 0;
+      _pluginFailures = 0;
+      _nativeFailed = false;
       _voiceStatus = 'Starting microphone…';
     });
     await _listen();
@@ -867,6 +934,7 @@ class _TypedCoachState extends State<TypedCoach> with WidgetsBindingObserver {
     if (!_canAudio ||
         _audioOwner != this ||
         !_wantsMic ||
+        _usingNativeTurn ||
         _speaking ||
         _sending) {
       return;
@@ -923,6 +991,7 @@ class _TypedCoachState extends State<TypedCoach> with WidgetsBindingObserver {
     if (!_canAudio ||
         _audioOwner != this ||
         !_wantsMic ||
+        _usingNativeTurn ||
         _sending ||
         _speaking) {
       return;
@@ -937,6 +1006,16 @@ class _TypedCoachState extends State<TypedCoach> with WidgetsBindingObserver {
         !_systemSpeechLocale) {
       _systemSpeechLocale = true;
       _retryMic(const Duration(milliseconds: 500));
+      return;
+    }
+    if (widget.callMode &&
+        (code.contains('client') ||
+            code.contains('busy') ||
+            code.contains('audio_error')) &&
+        _pluginFailures < 2) {
+      _pluginFailures++;
+      _systemSpeechLocale = true;
+      _retryMic(const Duration(milliseconds: 900));
       return;
     }
     if (code.contains('no_match') ||
@@ -954,6 +1033,171 @@ class _TypedCoachState extends State<TypedCoach> with WidgetsBindingObserver {
     });
   }
 
+  void _nativeError(String code) {
+    if (!_canAudio ||
+        _audioOwner != this ||
+        !_wantsMic ||
+        _sending ||
+        _speaking) {
+      return;
+    }
+    _voiceTimer?.cancel();
+    _usingNativeTurn = false;
+    setState(() {
+      _startingMic = false;
+      _listening = false;
+    });
+    if (code == 'error_permission') {
+      _nativePermissionReady = false;
+      setState(() {
+        _voiceConversation = false;
+        _oneShot = false;
+        _voiceStatus = 'Allow microphone access, then tap to speak.';
+      });
+      return;
+    }
+    if (code.contains('no_match') || code.contains('speech_timeout')) {
+      _retryMic(const Duration(milliseconds: 700));
+      return;
+    }
+    _nativeFailures++;
+    if (_nativeFailures <= 2) {
+      _systemSpeechLocale = true;
+      setState(() => _voiceStatus = 'Reconnecting the microphone…');
+      _voiceTimer = Timer(const Duration(milliseconds: 900), () {
+        if (_canAudio && _wantsMic) unawaited(_listen());
+      });
+      return;
+    }
+    // Isolated fresh Android sessions failed; use the exact proven normal
+    // chat recognizer instead, keeping voice turn-taking in this call.
+    _nativeFailed = true;
+    _systemSpeechLocale = true;
+    setState(() => _voiceStatus = 'Trying the chat microphone…');
+    _queueVoice(const Duration(milliseconds: 900));
+  }
+
+  Future<void> _listenNative() async {
+    _voiceTimer?.cancel();
+    _audioOwner = this;
+    final epoch = ++_audioEpoch;
+    bool active() =>
+        _canAudio && _audioOwner == this && epoch == _audioEpoch && _wantsMic;
+    try {
+      if (!_nativePermissionReady) {
+        _initializingSpeech = true;
+        setState(() => _voiceStatus = 'Checking microphone permission…');
+        try {
+          _nativePermissionReady = await _speech.hasPermission;
+          if (!_nativePermissionReady) {
+            _speechReady = await _speech.initialize(
+              onStatus: _speechStatus,
+              onError: _speechError,
+            );
+            _nativePermissionReady = _speechReady;
+          }
+        } finally {
+          _initializingSpeech = false;
+        }
+        if (!mounted || _audioOwner != this) return;
+        if (!_nativePermissionReady) {
+          _nativeError('error_permission');
+          return;
+        }
+      }
+      if (!active()) {
+        if (_canAudio && _wantsMic) _queueVoice();
+        return;
+      }
+      // The previous recognition service is idle before the independent
+      // call session opens. Avoid cancel() on an already-idle recognizer.
+      if (_speech.isListening) await _speech.cancel();
+      if (!active()) return;
+      _usingNativeTurn = true;
+      setState(() {
+        _startingMic = true;
+        _listening = false;
+        _voiceStatus = 'Connecting call microphone…';
+      });
+      final started = await _callSpeech.start(
+        locale: _systemSpeechLocale ? null : 'en-IN',
+        onEvent: (kind, value) {
+          if (!active() || _sending || _speaking) return;
+          switch (kind) {
+            case 'listening':
+              _voiceTimer?.cancel();
+              setState(() {
+                _startingMic = false;
+                _listening = true;
+                _voiceStatus = 'Listening… Speak now.';
+              });
+              break;
+            case 'processing':
+              setState(() {
+                _startingMic = true;
+                _listening = false;
+                _voiceStatus = 'Processing voice…';
+              });
+              _voiceTimer?.cancel();
+              _voiceTimer = Timer(const Duration(seconds: 10), () async {
+                if (!active() || !_startingMic) return;
+                await _callSpeech.stop();
+                if (active()) _nativeError('error_client');
+              });
+              break;
+            case 'partial':
+              final partial = value?.trim() ?? '';
+              if (partial.isNotEmpty) {
+                setState(
+                  () => _voiceStatus =
+                      'Listening… ${partial.length > 80 ? partial.substring(0, 80) : partial}',
+                );
+              }
+              break;
+            case 'final':
+              _voiceTimer?.cancel();
+              _usingNativeTurn = false;
+              _nativeFailures = 0;
+              _silentRetries = 0;
+              final transcript = value?.trim() ?? '';
+              setState(() {
+                _startingMic = false;
+                _listening = false;
+                _voiceStatus = 'Voice received.';
+              });
+              if (transcript.isEmpty) {
+                _retryMic(const Duration(milliseconds: 500));
+                return;
+              }
+              // Speech outside a task confirmation never mutates the tracker.
+              unawaited(send(transcript, true));
+              break;
+            case 'error':
+              _nativeError(value ?? 'error_client');
+              break;
+          }
+        },
+      );
+      if (!active()) return;
+      if (!started) {
+        _nativeError('error_client');
+        return;
+      }
+      if (_startingMic) {
+        _voiceTimer = Timer(const Duration(seconds: 6), () async {
+          if (!active() || !_startingMic) return;
+          await _callSpeech.stop();
+          if (active()) _nativeError('error_client');
+        });
+      }
+    } catch (e) {
+      _initializingSpeech = false;
+      if (active()) {
+        _nativeError(e is PlatformException ? e.code : 'error_client');
+      }
+    }
+  }
+
   Future<void> _listen() async {
     if (!_canAudio ||
         !_wantsMic ||
@@ -964,6 +1208,11 @@ class _TypedCoachState extends State<TypedCoach> with WidgetsBindingObserver {
         _speaking) {
       return;
     }
+    if (_preferNative) {
+      await _listenNative();
+      return;
+    }
+    _usingNativeTurn = false;
     _voiceTimer?.cancel();
     _audioOwner = this;
     final epoch = ++_audioEpoch;
@@ -1031,6 +1280,7 @@ class _TypedCoachState extends State<TypedCoach> with WidgetsBindingObserver {
           _startingMic = false;
           _listening = false;
           _silentRetries = 0;
+          _pluginFailures = 0;
           if (transcript.isEmpty) {
             _retryMic(const Duration(milliseconds: 500));
             return;
@@ -1086,7 +1336,9 @@ class _TypedCoachState extends State<TypedCoach> with WidgetsBindingObserver {
       _voiceStatus = 'Coach speaking…';
     });
     try {
-      if (_speechReady) await _speech.cancel();
+      await _callSpeech.stop();
+      _usingNativeTurn = false;
+      if (_speech.isListening) await _speech.cancel();
       if (!active()) return;
       if (!_voiceConfigured) {
         await _tts.setLanguage('en-IN');
@@ -1139,7 +1391,11 @@ class _TypedCoachState extends State<TypedCoach> with WidgetsBindingObserver {
         setState(() => _speaking = false);
       }
     }
-    if (active() && _voiceConversation) _queueVoice(style.pause);
+    if (active() && _voiceConversation) {
+      _queueVoice(
+        widget.callMode ? const Duration(milliseconds: 850) : style.pause,
+      );
+    }
   }
 
   Future<String> _searchPublic(String query) async {
@@ -1210,8 +1466,26 @@ class _TypedCoachState extends State<TypedCoach> with WidgetsBindingObserver {
     });
     var reply = '';
     var callbackScheduled = false;
+    final wasListeningOnly = _emotion.listeningOnly;
     final feeling = _emotion.observe(input);
-    final socialIntent = chatIntent(input);
+    final intent = expandedIntent(input);
+    const socialLabels = {
+      'hearing',
+      'presence',
+      'identity',
+      'greeting',
+      'wellbeing',
+      'thanks',
+      'goodbye',
+      'capabilities',
+      'bored',
+      'joke',
+      'chat',
+      'time',
+      'date',
+    };
+    final socialIntent =
+        chatIntent(input) ?? (socialLabels.contains(intent) ? intent : null);
     try {
       if (_audioOwner == this) {
         _audioEpoch++;
@@ -1221,10 +1495,14 @@ class _TypedCoachState extends State<TypedCoach> with WidgetsBindingObserver {
             await _tts.stop().timeout(const Duration(seconds: 2));
           } catch (_) {}
         }
-        if (_speechReady) {
-          try {
-            await _speech.cancel().timeout(const Duration(seconds: 2));
-          } catch (_) {}
+        if (!fromVoice) {
+          await _callSpeech.stop();
+          _usingNativeTurn = false;
+          if (_speech.isListening) {
+            try {
+              await _speech.cancel().timeout(const Duration(seconds: 2));
+            } catch (_) {}
+          }
         }
       }
       if (!mounted) return;
@@ -1338,6 +1616,52 @@ class _TypedCoachState extends State<TypedCoach> with WidgetsBindingObserver {
         }
         return;
       }
+      final priorOffer = _offeredPlan;
+      _offeredPlan = false;
+      if (intent == 'plan_day' || intent == 'list_tasks') {
+        _checkStage = null;
+        reply = intent == 'plan_day'
+            ? dayPlan(_data)
+            : coachReply('list tasks', _data);
+        return;
+      }
+      if (_checkStage == null && priorOffer && (yes || intent == 'ack')) {
+        reply = dayPlan(_data);
+        return;
+      }
+      if (_checkStage == null && priorOffer && (no || intent == 'decline')) {
+        reply = 'No problem. We can talk about something else.';
+        return;
+      }
+      if (intent == 'repeat') {
+        final prior = _messages.where((m) => m.speaker == 'Coach').lastOrNull;
+        reply = prior?.text ?? 'There is nothing to repeat yet.';
+        return;
+      }
+      if (intent == 'fine') {
+        _checkStage = null;
+        if (wasListeningOnly) {
+          reply = 'Good to hear. We can keep talking.';
+          return;
+        }
+        _offeredPlan = true;
+        reply = 'Good to hear! Shall we plan today’s priorities?';
+        return;
+      }
+      if (_checkStage == null && (intent == 'ack' || yes)) {
+        if (wasListeningOnly) {
+          reply = 'I’m listening. Take your time.';
+          return;
+        }
+        _offeredPlan = true;
+        reply = 'Got it. Shall we plan today’s priorities?';
+        return;
+      }
+      if (_checkStage == null && intent == 'decline') {
+        reply = 'No problem. What would you like to talk about instead?';
+        return;
+      }
+
       final task = _callTask;
       final direct = proposeCoach(input, _data);
       if (_checkStage != null && direct != null) _checkStage = null;
@@ -1413,6 +1737,18 @@ class _TypedCoachState extends State<TypedCoach> with WidgetsBindingObserver {
         return;
       }
       final proposal = direct;
+      if (proposal == null && intent == 'task_help') {
+        reply =
+            'Sure. Tell me the task name and what you want to do with it. I’ll ask before saving any change.';
+        return;
+      }
+      if (proposal == null &&
+          intent == 'public_topic' &&
+          publicQuestion(input) == null) {
+        reply =
+            'What topic are you curious about? I can look up public sources.';
+        return;
+      }
       if (proposal == null && socialIntent != null) {
         reply = simpleChatReply(
           socialIntent,

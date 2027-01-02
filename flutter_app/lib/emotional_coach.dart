@@ -140,6 +140,7 @@ class EmotionalCoach {
   final _recentReplies = <String>[];
 
   String? get currentTopic => _topic;
+  bool get listeningOnly => _listenOnly;
   void resumeReview() {
     _listenOnly = false;
     _invited = false;

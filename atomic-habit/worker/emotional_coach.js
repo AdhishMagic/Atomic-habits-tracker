@@ -141,5 +141,5 @@ export function emotionalCoach(model, initialMood='okay') {
   }
   return null
  }
- return {classify,humanClassify,observe,paceRequest,style,reply,reasonAck,seedMood,safetyConcern,safetyReply,rememberReply,wantsConversation,resumeReview,feeling:()=>feeling,topic:()=>topic}
+ return {classify,humanClassify,observe,paceRequest,style,reply,reasonAck,seedMood,safetyConcern,safetyReply,rememberReply,wantsConversation,resumeReview,feeling:()=>feeling,topic:()=>topic,listeningOnly:()=>listenOnly}
 }

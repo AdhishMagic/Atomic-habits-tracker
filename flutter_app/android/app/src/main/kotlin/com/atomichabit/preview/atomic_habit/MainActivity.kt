@@ -15,6 +15,7 @@ import io.flutter.plugin.common.MethodChannel
 
 class MainActivity : FlutterActivity() {
     private var coachRingtone: Ringtone? = null
+    private var callSpeech: CallSpeechRecognizer? = null
 
     private fun stopCoachRingtone() {
         coachRingtone?.stop()
@@ -22,17 +23,22 @@ class MainActivity : FlutterActivity() {
     }
 
     override fun onPause() {
+        callSpeech?.stopAll()
         stopCoachRingtone()
         super.onPause()
     }
 
     override fun onDestroy() {
+        callSpeech?.dispose()
+        callSpeech = null
         stopCoachRingtone()
         super.onDestroy()
     }
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
+        callSpeech?.dispose()
+        callSpeech = CallSpeechRecognizer(this, flutterEngine.dartExecutor.binaryMessenger)
         MethodChannel(flutterEngine.dartExecutor.binaryMessenger, CALL_CHANNEL)
             .setMethodCallHandler { call, result ->
                 try {

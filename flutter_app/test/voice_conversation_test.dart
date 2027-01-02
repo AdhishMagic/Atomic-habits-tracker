@@ -4,6 +4,8 @@ import 'dart:io';
 import 'package:atomic_habit/coach.dart';
 import 'package:atomic_habit/models.dart';
 import 'package:atomic_habit/chat_intents.dart';
+import 'package:atomic_habit/expanded_intents.dart';
+import 'package:atomic_habit/call_speech.dart';
 // ignore: deprecated_member_use
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -59,6 +61,180 @@ void main() {
     expect(publicQuestion('tell me about cricket'), 'cricket');
     expect(publicQuestion('can you explain my work report'), isNull);
   });
+  test('human-labelled intent paraphrases and safe rejection', () {
+    expect(expandedIntent('plan for the day'), 'plan_day');
+    expect(humanChatIntent('what does my schedule look like'), 'plan_day');
+    expect(
+      expandedIntent('can you tell me what is currently on my to do list'),
+      'list_tasks',
+    );
+    expect(expandedIntent('I feel lonely today'), isNull);
+    expect(expandedIntent('please create task Write report'), isNull);
+    expect(expandedIntent('what is quantum physics'), isNull);
+    expect(expandedIntent('yes'), 'ack');
+  });
+
+  testWidgets('screenshot dialogue plans real tasks without a write', (
+    tester,
+  ) async {
+    final writes = <String>[];
+    final history = <CoachMessage>[];
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: TypedCoach(
+            data: TrackerState({
+              'tasks': [
+                {
+                  'id': 'a',
+                  'title': 'Study Dart',
+                  'status': 'pending',
+                  'priority': 'high',
+                },
+                {'id': 'b', 'title': 'Read a book', 'status': 'pending'},
+              ],
+            }),
+            busy: false,
+            history: history,
+            update: (m, p, [b]) async {
+              writes.add(p);
+              return true;
+            },
+            confirm: (a, b) async => false,
+            request: (m, p, [b]) async => {},
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    Future<void> say(String text) async {
+      await tester.enterText(find.byType(TextField), text);
+      await tester.tap(find.byTooltip('Send message'));
+      await tester.pumpAndSettle();
+    }
+
+    await say('hey buddy');
+    await say('fine');
+    expect(history.last.text, contains('Shall we plan'));
+    await say('yes');
+    expect(history.last.text, contains('Study Dart'));
+    await say('plan for the day');
+    expect(history.last.text, contains('Study Dart'));
+    expect(history.last.text, contains('Read a book'));
+    expect(writes, isEmpty);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets(
+    'Android call recognizer recreates after error_client and ignores stale events',
+    (tester) async {
+      final messenger =
+          TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+      const tts = MethodChannel('flutter_tts');
+      const stt = MethodChannel('plugin.csdcorp.com/speech_to_text');
+      final starts = <int>[], stops = <int>[];
+      messenger.setMockMethodCallHandler(CallSpeech.channel, (call) async {
+        if (call.method == 'start') {
+          starts.add((call.arguments as Map)['session'] as int);
+          return true;
+        }
+        if (call.method == 'stop') {
+          stops.add((call.arguments as Map)['session'] as int);
+          return null;
+        }
+        return null;
+      });
+      messenger.setMockMethodCallHandler(stt, (call) async {
+        if (call.method == 'has_permission' ||
+            call.method == 'initialize' ||
+            call.method == 'listen') {
+          return true;
+        }
+        return null;
+      });
+      messenger.setMockMethodCallHandler(
+        tts,
+        (call) async => call.method == 'getVoices' ? <Object>[] : 1,
+      );
+      addTearDown(() {
+        messenger.setMockMethodCallHandler(CallSpeech.channel, null);
+        messenger.setMockMethodCallHandler(stt, null);
+        messenger.setMockMethodCallHandler(tts, null);
+      });
+      final history = <CoachMessage>[];
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: TypedCoach(
+              data: TrackerState({}),
+              busy: false,
+              callMode: true,
+              initialVoice: true,
+              nativeCallSpeech: true,
+              history: history,
+              update: (m, p, [b]) async => true,
+              confirm: (x, y) async => false,
+              request: (m, p, [b]) async => {},
+            ),
+          ),
+        ),
+      );
+      Future<void> waitFor(int n) async {
+        for (var i = 0; i < 20 && starts.length < n; i++) {
+          await tester.pump(const Duration(milliseconds: 250));
+        }
+        expect(starts.length, greaterThanOrEqualTo(n));
+      }
+
+      Future<void> event(
+        int id,
+        String kind, {
+        String? text,
+        String? code,
+      }) async {
+        await messenger.handlePlatformMessage(
+          CallSpeech.channel.name,
+          const StandardMethodCodec().encodeMethodCall(
+            MethodCall('event', {
+              'session': id,
+              'kind': kind,
+              'text': text,
+              'code': code,
+            }),
+          ),
+          (_) {},
+        );
+        await tester.pump();
+      }
+
+      await waitFor(1);
+      final first = starts.first;
+      await event(first, 'error', code: 'error_client');
+      await waitFor(2);
+      expect(starts[1], isNot(first));
+      await event(first, 'error', code: 'error_client');
+      await event(starts[1], 'listening');
+      expect(find.textContaining('Listening… Speak now'), findsOneWidget);
+      await event(starts[1], 'partial', text: 'are you');
+      expect(find.textContaining('are you'), findsWidgets);
+      await event(starts[1], 'final', text: 'are you hearing?');
+      await waitFor(3);
+      expect(
+        history.any((m) => m.text.contains('received your voice message')),
+        isTrue,
+      );
+      await event(starts[2], 'listening');
+      await tester.tap(find.byTooltip('Mute microphone'));
+      await tester.pump();
+      expect(stops, contains(starts[2]));
+      expect(find.byTooltip('Start microphone'), findsOneWidget);
+      await event(starts[2], 'final', text: 'stale speech');
+      expect(history.any((m) => m.text == 'stale speech'), isFalse);
+      expect(tester.takeException(), isNull);
+      await tester.pumpWidget(const SizedBox.shrink());
+      await tester.pump();
+    },
+  );
   testWidgets(
     'ordinary factual question offers approved public lookup and readable result',
     (tester) async {
