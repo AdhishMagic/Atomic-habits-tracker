@@ -1,0 +1,34 @@
+{
+  "training": {
+    "hearing": ["can you hear me","are you listening to me","did you get my voice","is the microphone working","can you listen now","did you hear what i said","hello can you hear me","my voice is not heard","can't you hear my voice","are you receiving my audio","do you hear my speech","i am speaking can you hear","why are you not hearing me","are you able to hear me"],
+    "identity": ["who are you","what is your name","tell me your name","what should i call you","who am i talking to","do you have a name","introduce yourself","what are you called","are you spidey","what do i call you","your name please","can you introduce yourself"],
+    "presence": ["are you there","are you online","hello still there","are you awake","did you get my message","you there buddy","are you available","can we speak now","are you active","are you with me","are you here","still with me"],
+    "greeting": ["hello","hi","hey","hey buddy","good morning","good afternoon","good evening","hi friend","hey spidey","howdy","greetings","hello there","morning buddy"],
+    "wellbeing": ["how are you","how is your day","how are things with you","how are you doing","what are you doing","how's it going","whats up buddy","how have you been","are you doing well","what is up","how is everything","are you okay"],
+    "thanks": ["thank you","thanks","thanks a lot","thank you very much","appreciate your help","that was helpful thanks","thanks buddy","you helped me thanks","much appreciated","thank you for listening","thanks for the support","cheers thanks"],
+    "goodbye": ["bye","goodbye","good night","see you later","talk to you later","catch you later","have a good night","i am going to sleep bye","see you tomorrow","take care bye","bye for now","goodbye friend"],
+    "capabilities": ["what can you do","how can you help me","what are your abilities","what can i ask you","explain your capabilities","what are you capable of","how do i use you","what help can you give","can you help manage my day","what features do you have","what do you know how to do","what is your purpose"],
+    "bored": ["i am bored","i have nothing to do","im so bored","i feel bored today","i am getting bored","i don't have anything interesting to do","i am sitting idle","nothing feels interesting","i need something fun to do","i am bored at home","im just killing time","i have free time and feel bored"],
+    "joke": ["tell me a joke","make me laugh","say something funny","give me a funny joke","i need a little humor","can you tell a joke","entertain me with a joke","say a funny line","do you know any jokes","tell a lighthearted joke","a joke please","make a joke"],
+    "chat": ["let us chat","can we chat","talk to me","can we talk for a while","i want to have a conversation","i need someone to talk to","let's talk about my day","i just want a chat","let's have a friendly chat","can you keep me company","can we have a conversation","i want to talk with you"],
+    "time": ["what time is it","tell me the time","what is the current time","what's the time now","what time is it in india","give me the time","what time now","current local time","whats the time","what is the time in ist","tell me today's time","could you tell me the time"],
+    "date": ["what date is today","what is today's date","what day is it","tell me the date","what day is today","today's date please","which day is today","what is the current date","tell me today's date","what day of the week is it","what is the date today","what day are we on"],
+    "neutral": ["i finished work late","i am going to the shop","my laptop is on the desk","i watched a movie yesterday","i am travelling now","i have a meeting at ten","my task is due tomorrow","i have a question about coding","i had lunch","i am going home","please explain photosynthesis","search web for robotics","create a task","i need to complete the report","the train is late","the sky is blue","i am okay","not really","yes","no","i feel stressed","i am sad","i am tired","my manager called"]
+  },
+  "testing": {
+    "hearing":["are you hearing?","can you hear my voice right now","did my voice reach you"],
+    "identity":["who is speaking to me","what's your name again"],
+    "presence":["are you still here","hello are you there"],
+    "greeting":["good morning friend","hello buddy"],
+    "wellbeing":["how are you today","how's things with you"],
+    "thanks":["thank you so much for helping","thanks for your help friend"],
+    "goodbye":["see you later buddy","good night friend"],
+    "capabilities":["what can you help me with","what can i do with you"],
+    "bored":["i'm really bored","nothing interesting to do today"],
+    "joke":["tell me something funny","can you make me laugh"],
+    "chat":["can we just chat for a bit","i want to have a chat"],
+    "time":["tell me the current time","what is the time right now"],
+    "date":["tell me today's day and date","what is today's date please"],
+    "neutral":["i am working today","what is quantum physics","complete task Read","what should i do next","i got a headache","my friend is coming"]
+  }
+}

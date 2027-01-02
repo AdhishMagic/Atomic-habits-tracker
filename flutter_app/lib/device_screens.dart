@@ -567,7 +567,7 @@ class _AccountabilityCallScreenState extends State<AccountabilityCallScreen>
             request: widget.api.request,
             initialVoice: true,
             callMode: true,
-            active: true,
+            active: !_deviceLocked && !_closed,
             onSnooze: _snooze,
             onCallbackScheduled: _close,
             history: widget.history,
@@ -630,11 +630,21 @@ class _AccountabilityCallScreenState extends State<AccountabilityCallScreen>
           children: [
             CustomPaint(painter: WebMotifPainter()),
             SafeArea(
-              child: _deviceLocked
-                  ? privateView
-                  : _answered
-                  ? answeredView
-                  : incomingView,
+              child: Stack(
+                fit: StackFit.expand,
+                children: [
+                  // A permission dialogue or keyguard transition must not
+                  // destroy the connected chat or its microphone preference.
+                  // Offstage content remains invisible and non-interactive.
+                  Visibility(
+                    visible: !_deviceLocked,
+                    maintainState: true,
+                    child: _answered ? answeredView : incomingView,
+                  ),
+                  if (_deviceLocked)
+                    ColoredBox(color: midnight, child: privateView),
+                ],
+              ),
             ),
           ],
         ),

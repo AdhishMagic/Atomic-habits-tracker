@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:atomic_habit/api.dart';
+import 'package:atomic_habit/coach.dart';
 import 'package:atomic_habit/device_screens.dart';
 import 'package:atomic_habit/device_services.dart';
 import 'package:atomic_habit/main.dart';
@@ -281,6 +282,46 @@ void main() {
       expect(find.text('Draft remains'), findsOneWidget);
       expect(tester.takeException(), isNull);
       await tester.pumpWidget(const SizedBox.shrink());
+    },
+  );
+
+  testWidgets(
+    'connected call preserves a single coach across lock transitions',
+    (tester) async {
+      final devices = _FakeDeviceServices(
+        locked: false,
+        fullScreenAllowed: false,
+      );
+      final history = <CoachMessage>[];
+      await tester.pumpWidget(
+        MaterialApp(
+          home: AccountabilityCallScreen(
+            callKey: 'manual@test',
+            outgoing: true,
+            data: TrackerState({}),
+            api: _FakeApi(),
+            devices: devices,
+            update: (method, path, [body]) async => true,
+            confirm: (title, message) async => false,
+            history: history,
+          ),
+        ),
+      );
+      await tester.pump();
+      final count = history.length;
+      expect(count, 1);
+      devices.locked = true;
+      tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
+      await tester.pump();
+      expect(find.byType(TypedCoach), findsNothing);
+      expect(find.byType(TypedCoach, skipOffstage: false), findsOneWidget);
+      devices.locked = false;
+      tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+      await tester.pump();
+      expect(find.byType(TypedCoach), findsOneWidget);
+      expect(history.length, count);
+      await tester.pumpWidget(const SizedBox.shrink());
+      await tester.pump();
     },
   );
 
