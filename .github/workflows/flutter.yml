@@ -3,6 +3,9 @@ on:
   push:
     paths:
       - 'flutter_app/**'
+      - 'coach-training/**'
+      - 'atomic-habit/scripts/test-emotional-coach.mjs'
+      - 'atomic-habit/scripts/build.mjs'
       - 'atomic-habit/worker/**'
       - 'atomic-habit/scripts/test-mobile.mjs'
       - 'atomic-habit/scripts/test-cloudflare.mjs'
@@ -16,6 +19,9 @@ on:
   pull_request:
     paths:
       - 'flutter_app/**'
+      - 'coach-training/**'
+      - 'atomic-habit/scripts/test-emotional-coach.mjs'
+      - 'atomic-habit/scripts/build.mjs'
       - 'atomic-habit/worker/**'
       - 'atomic-habit/scripts/test-mobile.mjs'
       - 'atomic-habit/scripts/test-cloudflare.mjs'

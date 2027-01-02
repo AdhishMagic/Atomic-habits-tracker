@@ -7,6 +7,7 @@ import 'package:speech_to_text/speech_to_text.dart' as stt;
 
 import 'api.dart';
 import 'callback_logic.dart';
+import 'emotional_coach.dart';
 import 'models.dart';
 import 'visuals.dart';
 
@@ -592,12 +593,9 @@ String coachReply(String phrase, TrackerState data, {DateTime? now}) {
         ? 'A difficult day does not erase your effort. Start where you are.'
         : 'Small steps count. One focused task is enough to build momentum.';
   }
-  if (RegExp(
-    r'\b(stressed|sad|overwhelmed|exhausted|anxious|rough day|feel bad)\b',
-  ).hasMatch(lower)) {
-    return 'I’m sorry this feels heavy. You do not have to solve the whole day '
-        'right now. Take a breath; would it help to talk it through or choose '
-        'one very small task?';
+  final feeling = classifyFeeling(input);
+  if (feeling != null && feeling != CoachFeeling.neutral) {
+    return EmotionalCoach().conversationReply(input, feeling)!;
   }
   final vagueTask = RegExp(
     r'^(?:create|add|make|new|schedule)\s+(?:a\s+)?task(?:\s+(?:called|named))?\s+(.+)$',
@@ -609,7 +607,7 @@ String coachReply(String phrase, TrackerState data, {DateTime? now}) {
       return 'That task text matches existing items: ${candidates.take(5).map((task) => text(task, 'title')).join(', ')}. Add a different task title or use an exact task command.';
     }
   }
-  return 'I did not find one clear request. Try “list tasks”, “create task '
+  return 'I’m not quite sure what you mean. Want to tell me more? For task actions, try “list tasks”, “create task '
       'Read due tomorrow at 8 pm”, “complete task Read”, “reschedule task Read '
       'for Friday”, or “search web for a public topic”. I never change a task '
       'without confirmation.';
@@ -668,6 +666,8 @@ class _TypedCoachState extends State<TypedCoach> with WidgetsBindingObserver {
   String? _checkStage;
   bool _awaitingCallbackTime = false;
   bool _speaking = false;
+  int _audioEpoch = 0;
+  late final EmotionalCoach _emotion;
   bool _disposed = false;
   late TrackerState _data;
   bool _sending = false;
@@ -682,12 +682,28 @@ class _TypedCoachState extends State<TypedCoach> with WidgetsBindingObserver {
     WidgetsBinding.instance.addObserver(this);
     _data = widget.data;
     _messages = widget.history ?? [];
+    final today = _data.checkins
+        .where((c) => c['day'] == istDay(DateTime.now()))
+        .firstOrNull;
+    _emotion = EmotionalCoach(mood: text(today ?? {}, 'mood', 'okay'));
+    // Reconstruct recent session tone when moving between chat and calls.
+    for (final message
+        in _messages
+            .where((m) => m.speaker == 'You')
+            .toList()
+            .reversed
+            .take(8)
+            .toList()
+            .reversed) {
+      _emotion.observe(message.text);
+      _emotion.paceRequest(message.text);
+    }
     final task = _callTask;
     final greeting = widget.callMode
         ? task == null
-              ? 'Hey! What’s on your mind? We can talk, create a task or update your plan.'
-              : 'Hey! Quick check-in: did you finish “${text(task, 'title')}”?'
-        : 'Hey! What are we working on today?';
+              ? 'Hey! Good to hear from you. How’s your day going?'
+              : _emotion.checkInGreeting(text(task, 'title'))
+        : 'Hey! How’s your day going? We can talk or plan your next step.';
     if (task != null) _checkStage = 'status';
     if (_messages.isEmpty || widget.callMode) {
       _messages.add(CoachMessage('Coach', greeting));
@@ -749,6 +765,9 @@ class _TypedCoachState extends State<TypedCoach> with WidgetsBindingObserver {
 
   // A missing or revoked speech plugin must not prevent typed chat or ending a call.
   Future<void> _stopAudio() async {
+    _audioEpoch++;
+    // Interrupt any pending TTS sentences before they can start.
+    _speaking = false;
     try {
       await _speech.stop();
     } catch (_) {}
@@ -794,6 +813,7 @@ class _TypedCoachState extends State<TypedCoach> with WidgetsBindingObserver {
         _speaking) {
       return;
     }
+    final epoch = _audioEpoch;
     try {
       if (!_speechReady) {
         _speechReady = await _speech.initialize(
@@ -814,7 +834,7 @@ class _TypedCoachState extends State<TypedCoach> with WidgetsBindingObserver {
           },
         );
       }
-      if (!mounted || !widget.active) return;
+      if (!mounted || !widget.active || epoch != _audioEpoch) return;
       if (!_speechReady) {
         setState(() {
           _voiceConversation = false;
@@ -823,7 +843,7 @@ class _TypedCoachState extends State<TypedCoach> with WidgetsBindingObserver {
         });
         return;
       }
-      if (!mounted || !widget.active) return;
+      if (!mounted || !widget.active || epoch != _audioEpoch) return;
       setState(() {
         _listening = true;
         _voiceStatus = 'Listening…';
@@ -832,10 +852,14 @@ class _TypedCoachState extends State<TypedCoach> with WidgetsBindingObserver {
         listenOptions: stt.SpeechListenOptions(
           localeId: 'en-IN',
           listenFor: const Duration(seconds: 20),
-          pauseFor: const Duration(seconds: 3),
+          pauseFor: _emotion.style.listenPause,
         ),
         onResult: (result) {
-          if (!mounted || _disposed || !widget.active || !result.finalResult) {
+          if (!mounted ||
+              _disposed ||
+              !widget.active ||
+              epoch != _audioEpoch ||
+              !result.finalResult) {
             return;
           }
           final transcript = result.recognizedWords.trim();
@@ -868,24 +892,49 @@ class _TypedCoachState extends State<TypedCoach> with WidgetsBindingObserver {
 
   Future<void> _speak(String value) async {
     if (!mounted || !widget.active || _speaking || value.isEmpty) return;
+    final epoch = ++_audioEpoch;
+    bool active() =>
+        mounted && !_disposed && widget.active && epoch == _audioEpoch;
+    final style = _emotion.style;
     setState(() => _speaking = true);
     try {
       if (_speechReady) await _speech.stop();
+      if (!active()) return;
       await _tts.setLanguage('en-IN');
-      await _tts.setSpeechRate(.96);
+      // Native Android doubles this value; .49 is a normal conversational rate,
+      // unlike the previous .96 which sounded nearly twice as fast.
+      if (!active()) return;
+      await _tts.setSpeechRate(style.rate);
+      if (!active()) return;
+      try {
+        await _tts.setPitch(style.pitch);
+      } catch (_) {}
+      if (!active()) return;
       await _tts.awaitSpeakCompletion(true);
-      await _tts.speak(value);
+      final chunks = speechChunks(value);
+      for (var i = 0; i < chunks.length; i++) {
+        if (!active()) return;
+        await _tts.speak(chunks[i]);
+        if (i + 1 < chunks.length && active()) {
+          await Future<void>.delayed(style.pause);
+        }
+      }
     } catch (e) {
-      if (mounted) {
+      if (active()) {
         setState(() {
           _voiceConversation = false;
           _voiceStatus = 'Voice output unavailable: $e';
         });
       }
+    } finally {
+      if (active()) {
+        setState(() => _speaking = false);
+      }
     }
-    if (!mounted) return;
-    setState(() => _speaking = false);
-    if (_voiceConversation && widget.active) await _listen();
+    if (active() && _voiceConversation) {
+      await Future<void>.delayed(style.pause);
+      if (active() && _voiceConversation) await _listen();
+    }
   }
 
   Future<String> _searchPublic(String query) async {
@@ -943,7 +992,24 @@ class _TypedCoachState extends State<TypedCoach> with WidgetsBindingObserver {
     });
     var reply = '';
     var callbackScheduled = false;
+    final feeling = _emotion.observe(input);
     try {
+      if (explicitSafetyConcern(input)) {
+        _pending = null;
+        _checkStage = null;
+        _awaitingCallbackTime = false;
+        reply = safetyReply;
+        return;
+      }
+      final pace = _emotion.paceRequest(input);
+      if (pace != null) {
+        reply =
+            pace +
+            (_pending == null
+                ? ''
+                : ' Your proposed change is still waiting for confirmation.');
+        return;
+      }
       if (widget.callMode && (wantsCallback(input) || _awaitingCallbackTime)) {
         final delay = parseCallbackDelay(
           wantsCallback(input) ? input : 'call me after $input',
@@ -1008,13 +1074,24 @@ class _TypedCoachState extends State<TypedCoach> with WidgetsBindingObserver {
           _pending = null;
           reply = 'No change made. What would you like to do instead?';
         } else {
-          reply = 'Please say yes to confirm this change, or no to cancel.';
+          reply = feeling == null || feeling == CoachFeeling.neutral
+              ? 'Please say yes to confirm this change, or no to cancel.'
+              : '${_emotion.reasonAcknowledgement()} No change has been made. Say yes to confirm, or no to cancel when you’re ready.';
         }
         return;
       }
       final task = _callTask;
       final direct = proposeCoach(input, _data);
       if (_checkStage != null && direct != null) _checkStage = null;
+      if (task != null &&
+          RegExp(
+            r'^(?:resume|restart|continue) (?:the )?check.in$',
+            caseSensitive: false,
+          ).hasMatch(input)) {
+        _checkStage = 'status';
+        reply = _emotion.checkInGreeting(text(task, 'title'));
+        return;
+      }
       if (task != null && _checkStage == 'status') {
         if (yes ||
             RegExp(
@@ -1034,7 +1111,7 @@ class _TypedCoachState extends State<TypedCoach> with WidgetsBindingObserver {
           _checkStage = null;
           _pending = taskCheckIn(task, 'not_done', reason: reason);
           reply =
-              'That’s okay. ${_pending!.description}? Say yes to save the reason or no to cancel.';
+              '${_emotion.reasonAcknowledgement()} ${_pending!.description}? Say yes to save the reason or no to cancel.';
           return;
         }
         if (no ||
@@ -1042,8 +1119,13 @@ class _TypedCoachState extends State<TypedCoach> with WidgetsBindingObserver {
               r'^(not done|not yet|unfinished|i didn.t finish(?: it)?)$',
             ).hasMatch(lower)) {
           _checkStage = 'reason';
+          reply = _emotion.reasonPrompt();
+          return;
+        }
+        if (feeling != null && feeling != CoachFeeling.neutral) {
+          _checkStage = null;
           reply =
-              'No worries. Even Spider-Man misses a swing sometimes. What got in the way?';
+              'We can pause the task check-in. ${_emotion.conversationReply(input, feeling)} Say “resume check-in” whenever you’re ready.';
           return;
         }
       }
@@ -1055,7 +1137,7 @@ class _TypedCoachState extends State<TypedCoach> with WidgetsBindingObserver {
         } else {
           _pending = taskCheckIn(task, 'not_done', reason: input);
           reply =
-              'That makes sense. Let’s take one small step. ${_pending!.description}? Say yes to save it or no to cancel.';
+              '${_emotion.reasonAcknowledgement()} ${_pending!.description}? Say yes to save it or no to cancel.';
         }
         return;
       }
@@ -1074,7 +1156,23 @@ class _TypedCoachState extends State<TypedCoach> with WidgetsBindingObserver {
             ? '${proposal.description}? Say yes to confirm or no to cancel.'
             : 'I can do that. ${proposal.description}?';
       } else {
-        reply = coachReply(input, _data);
+        final emotionReply = _emotion.conversationReply(input, feeling);
+        final gentleMotivation =
+            RegExp(
+              r'^(?:motivate me|encourage me|i need motivation)$',
+              caseSensitive: false,
+            ).hasMatch(input) &&
+            [
+              CoachFeeling.sad,
+              CoachFeeling.stressed,
+              CoachFeeling.tired,
+              CoachFeeling.frustrated,
+            ].contains(_emotion.feeling);
+        reply =
+            emotionReply ??
+            (gentleMotivation
+                ? 'You don’t have to do everything today. A little progress counts. Would one five-minute step feel manageable?'
+                : coachReply(input, _data));
         final ambiguous = RegExp(
           r'^(?:complete|finish|start|begin|reopen|remove|delete|restore|reschedule|schedule)\s+(?:task\s+)?(.+)$',
           caseSensitive: false,

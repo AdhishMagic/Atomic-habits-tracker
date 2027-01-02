@@ -1,7 +1,7 @@
 name: atomic_habit
 description: Spidey Tracker personal tracker native Flutter client.
 publish_to: none
-version: 1.7.0-dev.2+9
+version: 1.7.0-dev.3+10
 environment:
   sdk: '>=3.8.0 <4.0.0'
 dependencies:

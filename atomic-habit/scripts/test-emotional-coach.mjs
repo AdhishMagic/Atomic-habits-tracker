@@ -1,0 +1,25 @@
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import {emotionalCoach} from '../worker/emotional_coach.js';
+import {emotionWeights} from '../worker/emotion_weights.js';
+const dataset=JSON.parse(fs.readFileSync(new URL('../../coach-training/emotions.json',import.meta.url),'utf8'));
+const c=emotionalCoach(emotionWeights);
+let total=0,correct=0;
+for(const [label,examples] of Object.entries(dataset.evaluation))for(const text of examples){total++;if(c.classify(text)===label)correct++}
+assert.equal(correct,total);
+for(const text of ['create task Sad songs','I am not sad','search web for stress','What is anxiety?', "I'm travelling now",'yes'])assert.equal(c.classify(text),null,text);
+assert.equal(c.classify("I'm sad"),'sad');
+const normal=c.style().rate;
+let reply=c.reply("I'm tired",c.observe("I'm tired"));
+assert.match(reply,/break|recharge/);
+assert.ok(c.style().rate<normal);
+const slow=c.style().rate;
+assert.ok(c.paceRequest('talk faster'));
+assert.ok(c.style().rate>slow);
+assert.ok(c.paceRequest('speak slower'));
+assert.ok(c.style().rate<slow);
+c.observe("I'm okay");assert.equal(c.feeling(),'neutral');
+const d=emotionalCoach(emotionWeights);d.seedMood('rough');assert.equal(d.feeling(),'stressed');
+assert.ok(d.safetyConcern('I want to hurt myself'));
+assert.ok(!d.safetyConcern('create task safety plan'));
+console.log('PASS: local emotion classifier, synthetic evaluation '+correct+'/'+total+', uncertainty, speech pacing, context, explicit safety check.');

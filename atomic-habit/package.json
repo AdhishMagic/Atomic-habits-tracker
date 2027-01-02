@@ -8,7 +8,7 @@
     "dev": "node scripts/dev.mjs",
     "test": "node scripts/test.mjs",
     "local": "node scripts/local.mjs",
-    "test:all": "node scripts/test.mjs && node scripts/test-calls.mjs && node scripts/test-theme.mjs && node scripts/test-repair.mjs && node scripts/test-mobile.mjs && node scripts/test-cloudflare.mjs",
+    "test:all": "node scripts/test.mjs && node scripts/test-calls.mjs && node scripts/test-theme.mjs && node scripts/test-repair.mjs && node scripts/test-mobile.mjs && node scripts/test-cloudflare.mjs && node scripts/test-emotional-coach.mjs",
     "test:cloudflare": "node scripts/test-cloudflare.mjs",
     "cf:migrate": "wrangler d1 migrations apply DB --remote",
     "cf:deploy": "wrangler d1 migrations apply DB --remote && wrangler deploy",
